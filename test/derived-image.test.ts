@@ -17,7 +17,7 @@ describe("the published source image", () => {
     const recipe = read("examples/derived-image/Dockerfile");
 
     it("is a stage of the engine Dockerfile that the build stage starts from", () => {
-        expect(dockerfile).toMatch(/^FROM node:22\.23\.4-alpine@sha256:[0-9a-f]{64} AS source$/m);
+        expect(dockerfile).toMatch(/^FROM node:22\.23\.5-alpine@sha256:[0-9a-f]{64} AS source$/m);
         expect(dockerfile).toMatch(/^FROM source AS build$/m);
     });
 
@@ -27,7 +27,7 @@ describe("the published source image", () => {
         expect(bases(dockerfile)).toHaveLength(3);
         expect(bases(recipe)).toHaveLength(1);
         expect(new Set(all).size).toBe(1);
-        expect(all[0]).toMatch(/^FROM node:22\.23\.4-alpine@sha256:[0-9a-f]{64}$/);
+        expect(all[0]).toMatch(/^FROM node:22\.23\.5-alpine@sha256:[0-9a-f]{64}$/);
     });
 
     it("is built for both architectures and pushed as barako-press-source", () => {
