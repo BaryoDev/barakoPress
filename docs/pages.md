@@ -607,8 +607,9 @@ The flow, and which cookie goes where:
    the CMS directly. The session lasts as long as the token, up to a day, like a password session:
    the CMS issues both for 15 minutes and Press has no refresh. The
    response is a redirect to the return path, which also clears both cookies and carries
-   `Referrer-Policy: no-referrer`. Every redirect the callback makes ends in a fragment, empty unless
-   the return path has one, so a fragment the CMS left in the URL is not carried to the next page. A bad, used or expired code, a missing cookie, a timeout or a
+   `Referrer-Policy: no-referrer`. Every other redirect the callback makes (no code, a refused
+   code, a failed lookup) ends in a fragment, empty unless the return path has one, so a fragment the CMS left in the
+   URL is not carried to the next page. A success has no code-less fragment to drop, so it lands on the plain path. A bad, used or expired code, a missing cookie, a timeout or a
    server error is the same redirect with `?signin=social` and no session.
 
 One sign-in at a time per browser. The CMS takes no value from Press to hand back, so the state

@@ -202,7 +202,7 @@ describe("the start route", () => {
         expect(cookieNamed(first.res, SOCIAL_COOKIE)?.split("=")[0]).toBe(cookieNamed(second.res, SOCIAL_COOKIE)?.split("=")[0]);
         // The browser replaced the first cookie with the second, so that is the one the first tab's callback sends.
         const done = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(second.state)));
-        expect(done.headers.get("location")).toBe("/profile#");
+        expect(done.headers.get("location")).toBe("/profile");
         expect(jar[VIEWER_COOKIE]).toBeDefined();
     });
 
@@ -280,7 +280,7 @@ describe("where the visitor goes after sign-in", () => {
     it.each(refused.map((v) => [v]))("ends a good sign-in at / for %j", async (value) => {
         const res = await signedIn(value);
         expect(res.status).toBe(303);
-        expect(res.headers.get("location")).toBe("/#");
+        expect(res.headers.get("location")).toBe("/");
         expect(jar[VIEWER_COOKIE]).toBeDefined();
     });
 
@@ -294,7 +294,7 @@ describe("where the visitor goes after sign-in", () => {
             const { state } = await begin(next);
             expect(state.length).toBeLessThan(2048);
             const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
-            expect(res.headers.get("location")).toBe(`${returnPath(next)}#`);
+            expect(res.headers.get("location")).toBe(returnPath(next));
             expect(jar[VIEWER_COOKIE]).toBeDefined();
             jar = {};
             spent.clear();
@@ -322,7 +322,7 @@ describe("the callback with a good code", () => {
     it("sets the viewer cookie and redirects to the stored path", async () => {
         const res = await signedIn("/members");
         expect(res.status).toBe(303);
-        expect(res.headers.get("location")).toBe("/members#");
+        expect(res.headers.get("location")).toBe("/members");
         expect(sets).toHaveLength(1);
         expect(sets[0].name).toBe(VIEWER_COOKIE);
         expect(sets[0].options).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax", path: "/" });
@@ -412,7 +412,7 @@ describe("the callback with a good code", () => {
         const done = await createViewerSocialCallbackRoute(on)(
             callbackRequest(`?code=${CODE}`, [`__Secure-press-social=${state}`, `social_device=${DEVICE}`].join("; ")),
         );
-        expect(done.headers.get("location")).toBe("/kape-ana/members#");
+        expect(done.headers.get("location")).toBe("/kape-ana/members");
         expect(sets[0].name).toBe("__Secure-press-viewer");
         expect(sets[0].options.path).toBe("/kape-ana");
         expectCleared(cookieNamed(done, "__Secure-press-social"), "__Secure-press-social", "/kape-ana");
@@ -448,7 +448,7 @@ describe("the callback with a good code", () => {
         const done = await createViewerSocialCallbackRoute(on)(
             callbackRequest(`?code=${CODE}`, [`__Secure-press-social=${state}`, `social_device=${DEVICE}`].join("; ")),
         );
-        expect(done.headers.get("location")).toBe("/api/members#");
+        expect(done.headers.get("location")).toBe("/api/members");
     });
 
     it("scopes nothing to a path at the root of a host", async () => {
@@ -503,7 +503,7 @@ describe("the callback without a good sign-in", () => {
 
     it("shows the sign-in screen for a code that is already used, and sets no cookie the second time", async () => {
         const first = await signedIn();
-        expect(first.headers.get("location")).toBe("/members#");
+        expect(first.headers.get("location")).toBe("/members");
         sets = [];
         jar = {};
         const { state } = await begin();
@@ -601,7 +601,7 @@ describe("the callback without a good sign-in", () => {
         const { state } = await begin("/members", "google", safe);
         const res = await createViewerSocialCallbackRoute(safe)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
         expect(exchanges()).toHaveLength(1);
-        expect(res.headers.get("location")).toBe("/members#");
+        expect(res.headers.get("location")).toBe("/members");
     });
 
     it.each([["http://api:8080"], ["http://cms.example"], ["http://localhost:5005"], ["https://api.internal"]])(
@@ -643,6 +643,15 @@ describe("the callback without a good sign-in", () => {
         expect(setCookies(res).join("\n")).not.toContain(CHALLENGE);
         expect(await res.text()).not.toContain(CHALLENGE);
         expect(logged()).not.toContain(CHALLENGE);
+    });
+
+    it("ends a success with no trailing #, and every other redirect with one", async () => {
+        const { state } = await begin("/members");
+        const good = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        expect(good.headers.get("location")).toBe("/members");
+        expect(jar[VIEWER_COOKIE]).toBeDefined();
+        const noCode = await createViewerSocialCallbackRoute(on)(callbackRequest("", cookieHeader(state)));
+        expect(noCode.headers.get("location")).toBe("/members?signin=social#");
     });
 
     it("replaces the fragment when the site lookup fails too, with or without a state cookie", async () => {
@@ -785,7 +794,7 @@ describe("a token for another tenant", () => {
             sets = [];
             jar = {};
             const res = await attempt(answer);
-            expect(res.headers.get("location")).toBe("/members#");
+            expect(res.headers.get("location")).toBe("/members");
             expect(sets).toHaveLength(1);
         }
     });
@@ -798,7 +807,7 @@ describe("a token for another tenant", () => {
         spent.clear();
         exchangeAnswer = () => Response.json({ ...tokenOf("default", ""), club: "" });
         const allowed = await signedIn("/members", none);
-        expect(allowed.headers.get("location")).toBe("/members#");
+        expect(allowed.headers.get("location")).toBe("/members");
     });
 });
 

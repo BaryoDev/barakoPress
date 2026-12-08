@@ -52,9 +52,9 @@ const see = (location: string, cookies: string[] = []): Response => {
 };
 
 /**
- * Back to a page of this site. With `dropInherited`, a path that has no fragment of its own gets an empty one,
- * which replaces any fragment the browser would carry over from the request. A path with a fragment keeps it,
- * and that one replaces the inherited one just the same. The callback sets it on every redirect it makes.
+ * Back to a page of this site. With `dropInherited`, a path with no fragment of its own gets an empty one, which
+ * replaces any fragment the browser would carry over, and a path with its own keeps it. Every callback redirect sets
+ * it except the success: a `#token=` fragment only arrives with the CMS handoff off, and then there is no `code`.
  */
 const back = (path: string, cookies: string[] = [], dropInherited = false): Response => {
     const to = withBase(path);
@@ -140,6 +140,6 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         const result = await exchangeCode(config, code, device, visitorIp(config, request));
         if (!result.ok) return finish(state.path, result.reason === "mfa" ? "mfa" : "social");
         await clearSocialCookies();
-        return back(state.path, [], true);
+        return back(state.path);
     };
 }
