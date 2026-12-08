@@ -589,10 +589,12 @@ describe("the callback without a good sign-in", () => {
 
 describe("cookies that someone else wrote for this host", () => {
     const attacker = "atk3r0device0cookie0from0a0sibling0host000000";
-    const refusedBefore = async (header: string) => {
+    // `path` is where the refusal lands. One valid state cookie among two device cookies still names its return
+    // path. Two state cookies, neither trusted, name none, so the visitor lands on `/`.
+    const refusedBefore = async (header: string, path = "/members") => {
         const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, header));
         expect(res.status).toBe(303);
-        expect(res.headers.get("location")).toBe("/members?signin=social");
+        expect(res.headers.get("location")).toBe(`${path}?signin=social`);
         expect(sets).toHaveLength(0);
         expect(jar[VIEWER_COOKIE]).toBeUndefined();
         expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
@@ -610,8 +612,8 @@ describe("cookies that someone else wrote for this host", () => {
     it("refuses two state cookies, whichever the browser sent first", async () => {
         const { state } = await begin();
         const other = sealState("/elsewhere", "t", SECRET);
-        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${other}`, `${SOCIAL_COOKIE}=${state}`, `social_device=${DEVICE}`));
-        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${state}`, `${SOCIAL_COOKIE}=${other}`, `social_device=${DEVICE}`));
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${other}`, `${SOCIAL_COOKIE}=${state}`, `social_device=${DEVICE}`), "/");
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${state}`, `${SOCIAL_COOKIE}=${other}`, `social_device=${DEVICE}`), "/");
     });
 
     it("forwards the one device cookie it holds, and the CMS decides if it fits the code", async () => {
