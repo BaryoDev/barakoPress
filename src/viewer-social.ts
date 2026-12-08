@@ -30,7 +30,13 @@ export const SOCIAL_PROVIDERS = [
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number]["key"];
 
 /** The browser cookie the CMS start route sets and its exchange route needs. Fixed by the CMS. */
+export const HOST_DEVICE_COOKIE = "__Host-social_device";
+
+/** The name an older CMS sets the same cookie under, before it took the `__Host-` prefix. */
 export const DEVICE_COOKIE = "social_device";
+
+/** The device cookie as the browser holds it: which of the two names, and its value. */
+export type DeviceCookie = { name: typeof HOST_DEVICE_COOKIE | typeof DEVICE_COOKIE; value: string };
 
 /** Host-only by its prefix. Under a base path it becomes `__Secure-` with the prefix as its path. */
 export const SOCIAL_COOKIE = "__Host-press-social";
@@ -64,23 +70,35 @@ export function cookieValues(header: string | null, name: string): string[] {
     return found;
 }
 
-/** The device cookie's value: exactly one cookie of that name, shaped like the one the CMS sets. Else null. */
-export function deviceCookie(header: string | null): string | null {
-    const held = cookieValues(header, DEVICE_COOKIE);
-    return held.length === 1 && CODE.test(held[0]) ? held[0] : null;
+/**
+ * The device cookie to forward: exactly one cookie of the prefixed name when the request carries that name
+ * at all, else exactly one of the old name, each shaped like the one the CMS sets. Else null. A request
+ * that carries the prefixed name never falls back: an old-name cookie beside it cannot have come from this
+ * CMS, which sets one of the two, so it is ignored.
+ *
+ * The old name is kept for a CMS that has not taken the prefix yet. It is safe here because a CMS that reads
+ * only the prefixed name ignores a forwarded old name, and one that still reads the old name is no worse off.
+ */
+export function deviceCookie(header: string | null): DeviceCookie | null {
+    const prefixed = cookieValues(header, HOST_DEVICE_COOKIE);
+    const name = prefixed.length > 0 ? HOST_DEVICE_COOKIE : DEVICE_COOKIE;
+    const held = prefixed.length > 0 ? prefixed : cookieValues(header, DEVICE_COOKIE);
+    return held.length === 1 && CODE.test(held[0]) ? { name, value: held[0] } : null;
 }
 
 /**
- * Clears the state cookie and the device cookie in the browser. They go through `cookies().set`, like
+ * Clears the state cookie and both device cookie names in the browser. They go through `cookies().set`, like
  * the viewer cookie, because Next re-reads a Set-Cookie header written by hand when it merges the two,
  * and its reader drops a `Max-Age=0`. The past `expires` is what a browser needs either way. The
- * CMS's own removal is Path=/, HttpOnly, Secure.
+ * CMS's own removal is Path=/, HttpOnly, Secure. Its cookie is Path=/ whatever base path the site is
+ * served under, so both names clear at `/`, and the `__Host-` one needs Secure, Path=/ and no Domain
+ * or the browser ignores the clear.
  */
 export async function clearSocialCookies(): Promise<void> {
     const jar = await cookies();
     const gone = { httpOnly: true, secure: true, maxAge: 0, expires: new Date(0) } as const;
     jar.set(cookieName(SOCIAL_COOKIE), "", { ...gone, sameSite: "lax", path: cookiePath() });
-    jar.set(DEVICE_COOKIE, "", { ...gone, path: "/" });
+    for (const name of [HOST_DEVICE_COOKIE, DEVICE_COOKIE]) jar.set(name, "", { ...gone, path: "/" });
 }
 
 /** Providers the tenant offers: listed by the CMS, and one this site knows. Empty when anything is off or fails. */
@@ -188,12 +206,12 @@ function expiryOf(token: string): string | undefined {
 }
 
 /**
- * Swaps the one-time code for a session. Sends the code and the device cookie, which is the only
- * browser cookie that goes, and the tenant like every other CMS call. A refused code, a timeout and
+ * Swaps the one-time code for a session. Sends the code and the device cookie, under the name it
+ * arrived with, which is the only browser cookie that goes, and the tenant like every other CMS call. A refused code, a timeout and
  * a server error each end here with no cookie written, and nothing is asked twice: the code is
  * single use. Nothing in the answer is logged.
  */
-export async function exchangeCode(config: PressConfig, code: string, device: string, visitorIp?: string): Promise<ExchangeResult> {
+export async function exchangeCode(config: PressConfig, code: string, device: DeviceCookie, visitorIp?: string): Promise<ExchangeResult> {
     // The code and the token do not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
     // Who is asking, as the share redeem sends it, so the CMS can limit by visitor and not by this server.
@@ -205,7 +223,7 @@ export async function exchangeCode(config: PressConfig, code: string, device: st
             headers: {
                 ...(deliveryHeaders(config) as Record<string, string>),
                 "content-type": "application/json",
-                cookie: `${DEVICE_COOKIE}=${device}`,
+                cookie: `${device.name}=${device.value}`,
                 ...(address ? { "X-Barako-Visitor-IP": address } : {}),
             },
             body: JSON.stringify({ code }),

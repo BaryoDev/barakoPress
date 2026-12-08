@@ -759,6 +759,120 @@ describe("cookies that someone else wrote for this host", () => {
     });
 });
 
+describe("the device cookie under its prefixed name", () => {
+    const attacker = "atk3r0device0cookie0from0a0sibling0host000000";
+    const PREFIXED = "__Host-social_device";
+    /** Like a CMS that reads one name: the code works only with exactly this cookie string. */
+    const readsOnly = (pair: string) => {
+        exchangeAnswer = (code, cookie) => {
+            if (code !== CODE || spent.has(code) || cookie !== pair) return Response.json({ statusCode: 400, message: "The sign-in code is not valid. Please sign in again." }, { status: 400 });
+            spent.add(code);
+            return GOOD();
+        };
+    };
+    const callback = async (...pairs: string[]) => {
+        const { state } = await begin();
+        return createViewerSocialCallbackRoute(on)(
+            callbackRequest(`?code=${CODE}`, rawCookies(`${SOCIAL_COOKIE}=${state}`, ...pairs, `${VIEWER_COOKIE}=old-session`, "theme=dark")),
+        );
+    };
+    const done = (res: Response) => {
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe("/members");
+        expect(sets).toHaveLength(1);
+        expect(sets[0].name).toBe(VIEWER_COOKIE);
+    };
+    const refused = (res: Response) => {
+        expect(res.headers.get("location")).toBe("/members?signin=social#");
+        expect(sets).toHaveLength(0);
+        expect(jar[VIEWER_COOKIE]).toBeUndefined();
+        expect(exchanges()).toHaveLength(0);
+        expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
+        expectCleared(cookieNamed(res, "social_device"), "social_device");
+        expectCleared(cookieNamed(res, "__Host-social_device"), "__Host-social_device");
+    };
+
+    it("forwards the prefixed cookie under the prefixed name, and the sign-in completes", async () => {
+        readsOnly(`__Host-social_device=${DEVICE}`);
+        done(await callback(`${PREFIXED}=${DEVICE}`));
+        expect(exchanges()).toHaveLength(1);
+        expect(exchanges()[0].headers.get("cookie")).toBe(`__Host-social_device=${DEVICE}`);
+    });
+
+    it("still forwards the old name under the old name when no prefixed cookie is sent", async () => {
+        readsOnly(`social_device=${DEVICE}`);
+        done(await callback(`social_device=${DEVICE}`));
+        expect(exchanges()).toHaveLength(1);
+        expect(exchanges()[0].headers.get("cookie")).toBe(`social_device=${DEVICE}`);
+    });
+
+    it("forwards only the prefixed cookie when an old-name cookie with another value comes with it, in either order", async () => {
+        for (const pairs of [
+            [`${PREFIXED}=${DEVICE}`, `social_device=${attacker}`],
+            [`social_device=${attacker}`, `${PREFIXED}=${DEVICE}`],
+        ]) {
+            calls = [];
+            sets = [];
+            spent.clear();
+            readsOnly(`__Host-social_device=${DEVICE}`);
+            done(await callback(...pairs));
+            expect(exchanges()).toHaveLength(1);
+            expect(exchanges()[0].headers.get("cookie")).toBe(`__Host-social_device=${DEVICE}`);
+        }
+    });
+
+    it("sends nothing but the device cookie to the CMS", async () => {
+        readsOnly(`__Host-social_device=${DEVICE}`);
+        await callback(`${PREFIXED}=${DEVICE}`, `social_device=${attacker}`);
+        const sent = exchanges()[0].headers;
+        expect(sent.get("cookie")).toBe(`__Host-social_device=${DEVICE}`);
+        expect(sent.get("authorization")).toBeNull();
+    });
+
+    it("refuses two prefixed cookies, whichever the browser sent first, with or without an old-name cookie", async () => {
+        for (const pairs of [
+            [`${PREFIXED}=${attacker}`, `${PREFIXED}=${DEVICE}`],
+            [`${PREFIXED}=${DEVICE}`, `${PREFIXED}=${attacker}`],
+            [`${PREFIXED}=${DEVICE}`, `social_device=${DEVICE}`, `${PREFIXED}=${attacker}`],
+        ]) {
+            calls = [];
+            sets = [];
+            refused(await callback(...pairs));
+        }
+    });
+
+    it("does not fall back to the old name when the prefixed cookie is not shaped like the CMS's", async () => {
+        refused(await callback(`${PREFIXED}=${"x".repeat(200)}`, `social_device=${DEVICE}`));
+    });
+
+    it("clears both names with Max-Age=0, a past Expires, Secure and Path=/, and no Domain, on a good sign-in", async () => {
+        readsOnly(`__Host-social_device=${DEVICE}`);
+        const res = await callback(`${PREFIXED}=${DEVICE}`);
+        for (const name of ["__Host-social_device", "social_device"]) {
+            const line = cookieNamed(res, name);
+            expectCleared(line, name);
+            expect(line).toMatch(/; Path=\/(;|$)/);
+            expect(line).not.toContain("Domain");
+        }
+    });
+
+    it("clears both names at Path=/ under a base path too, where the CMS cookie is still Path=/", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        readsOnly(`__Host-social_device=${DEVICE}`);
+        const { state } = await begin();
+        const res = await createViewerSocialCallbackRoute(on)(
+            callbackRequest(`?code=${CODE}`, rawCookies(`__Secure-press-social=${state}`, `${PREFIXED}=${DEVICE}`)),
+        );
+        expect(res.headers.get("location")).toBe("/kape-ana/members");
+        for (const name of ["__Host-social_device", "social_device"]) {
+            const line = cookieNamed(res, name);
+            expectCleared(line, name);
+            expect(line).toMatch(/; Path=\/(;|$)/);
+            expect(line).not.toContain("Domain");
+        }
+    });
+});
+
 describe("a token for another tenant", () => {
     const tokenOf = (tenant?: string, club = "t") => ({
         token: tenant === undefined ? jwt({ sub: "u-1", exp: Math.floor(Date.now() / 1000) + 3600 }) : tokenFor(3600, tenant),
@@ -816,7 +930,7 @@ describe("who is asking", () => {
         for (const [given, sent] of [["203.0.113.9", "203.0.113.9"], ["2001:db8::1", "2001:db8::1"], ["203.0.113.9, 10.0.0.1", null], ["evil", null], ["", null], [undefined, null]] as const) {
             calls = [];
             spent.clear();
-            await exchangeCode(on, CODE, DEVICE, given);
+            await exchangeCode(on, CODE, { name: "social_device", value: DEVICE }, given);
             expect(exchanges()[0].headers.get("x-barako-visitor-ip")).toBe(sent);
         }
     });

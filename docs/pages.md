@@ -556,8 +556,8 @@ What has to be true:
 - barakoCMS 5.5.0 or later with `ExternalAuth:CodeHandoff` set to `true`. Left off, the CMS puts the
   tokens in a URL fragment that no server reads.
 - Press and the API answer on one host. The CMS ties a sign-in to the browser with a cookie named
-  `social_device` that has no `Domain`, so it reaches Press only when both are served from the same
-  host name. Send `/api/auth/` to the API from the site's own host, and set the API's `App:BaseUrl`
+  `__Host-social_device` (`social_device` on a CMS release before it took the prefix) that has no
+  `Domain`, so it reaches Press only when both are served from the same host name. Send `/api/auth/` to the API from the site's own host, and set the API's `App:BaseUrl`
   to the site's public URL, since the provider's callback and the return to `/auth/social` are both
   built from it. The shipped `Caddyfile` serves the API on its own name and needs this added to the
   site block:
@@ -593,12 +593,15 @@ The flow, and which cookie goes where:
    return path and the tenant, and redirects to `/api/auth/google/start?club={tenant}` on the same
    host, under the base path if there is one. The location is built from the config, never from the
    request's host.
-2. The CMS sets `social_device` and sends the browser to the provider and back to its own callback,
+2. The CMS sets `__Host-social_device` (or `social_device`, on an older release) and sends the browser to the provider and back to its own callback,
    which redirects to `{App:BaseUrl}/auth/social?code=...`.
 3. Press checks that its own cookie is present, signed and for this tenant. Then it posts the code
-   to `POST /api/auth/social/exchange` with the tenant and only the `social_device` cookie. No other
-   cookie of the visitor's goes to the CMS. It does not retry: a code works once. A request that
-   carries two `social_device` cookies or two state cookies is refused without asking. When the site
+   to `POST /api/auth/social/exchange` with the tenant and only the device cookie, under the name the
+   browser sent it. Press forwards either name: `__Host-social_device` when the request carries one,
+   else `social_device`. When both are there the old one is ignored, since the CMS sets only one of
+   them. No other cookie of the visitor's goes to the CMS. It does not retry: a code works once. A
+   request that carries two cookies of the same device name or two state cookies is refused without
+   asking. When the site
    names `sites.visitorIpHeader`, the visitor's address goes along as `X-Barako-Visitor-IP`, so the
    CMS can limit the exchange per visitor and not per Press server. Press has no limiter of its own.
 4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and
@@ -617,9 +620,10 @@ cookie is one slot: a second sign-in started in another tab replaces the first o
 The first tab still ends signed in as the account that finished, and lands on the page the second one
 was started from.
 
-This flow assumes no hostile sibling subdomain until the CMS's `social_device` cookie carries a
-`__Host-` prefix: a script on a sibling host can set a cookie of that name for this host, and Press can
-only refuse the case where two arrive.
+Once the CMS sets `__Host-social_device`, a script on a sibling host cannot plant a device cookie for
+this host, because a `__Host-` cookie cannot carry a `Domain` and so is only ever set for the host that
+sent it. The limit remains against a CMS release that still sets `social_device`. There a sibling host
+can set a cookie of that name for this host, and Press can only refuse the case where two arrive.
 
 The code is in the callback URL because the CMS puts it there. It is good for sixty seconds, works
 once and only for the browser that started the sign-in, so a copy from a log opens nothing, but do
