@@ -20,6 +20,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      # init and analyze must run the same version, so one pull request moves them together.
+      codeql:
+        patterns: ["github/codeql-action*"]
 
   # The compose images are pinned by digest, so this is what moves them to a patched build.
   - package-ecosystem: "docker-compose"
