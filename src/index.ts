@@ -82,7 +82,7 @@ export type { LinkSession, ResolvedTenant } from "./site.js";
 export { createSiteLayout, createSiteMetadata, SiteAnalytics, SitePolicyMeta } from "./screens/site-layout.js";
 export { sitePolicy, cspOrigin } from "./csp.js";
 export type { SitePolicyInput } from "./csp.js";
-export { ThemeVariantSwitch } from "./screens/theme-variants.js";
+export { ThemeVariantSwitch, VARIANT_BASE } from "./screens/theme-variants.js";
 export { DEFAULT_THEME, resolveTheme, proseCss, relatedCss, themeVariablesCss } from "./theme.js";
 export type {
     PressTheme,
@@ -97,6 +97,7 @@ export type {
     ThemeSpace,
     ThemeText,
     ThemeTone,
+    ThemeVariant,
 } from "./theme.js";
 export { RECIPE_PROPERTIES, RECIPE_PROPERTY_GROUPS, recipeLook, recipeValueOk } from "./recipes.js";
 export type { RecipeLook, StyleRecipe } from "./recipes.js";

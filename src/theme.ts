@@ -217,11 +217,22 @@ export interface PressTheme {
     /** Style recipes a block names with `recipe` (#131). Absent when the site names none. */
     recipes?: Readonly<Record<string, StyleRecipe>>;
     /**
-     * Named overrides of the colour slots, switched in the visitor's browser. Absent when the site
-     * names none, which is what keeps a site that sets nothing rendering as it did.
+     * Named overrides of the colour slots and of tokens, switched in the visitor's browser. Absent
+     * when the site names none, which is what keeps a site that sets nothing rendering as it did.
      */
-    variants?: Readonly<Record<string, Partial<ThemeColors>>>;
+    variants?: Readonly<Record<string, ThemeVariant>>;
+    /**
+     * The one variant used when the visitor's system prefers a dark scheme and the visitor has not
+     * picked anything. A name in `variants`. Absent when the site names none.
+     */
+    darkVariant?: string;
 }
+
+/**
+ * What a variant overrides: colour slots by name, and `tokens`, a map of `--t-<name>` values
+ * checked as `theme.tokens` is.
+ */
+export type ThemeVariant = Partial<ThemeColors> & { tokens?: Readonly<Record<string, string>> };
 
 export type PressThemeInput = {
     colors?: Partial<ThemeColors>;
@@ -235,7 +246,8 @@ export type PressThemeInput = {
     tokens?: Record<string, string>;
     tones?: Record<string, ThemeTone>;
     recipes?: Record<string, StyleRecipe>;
-    variants?: Record<string, Partial<ThemeColors>>;
+    variants?: Record<string, ThemeVariant>;
+    darkVariant?: string;
 };
 
 export const DEFAULT_THEME: PressTheme = {
@@ -417,15 +429,16 @@ export function tonesFrom(
 const MAX_VARIANTS = 12;
 
 /**
- * Theme variants: a name, and the colour slots it overrides. A name that is not a lowercase word, a
- * slot the palette does not have and a colour that is not a colour are dropped, and a variant left
- * with no slot is dropped with them. Tenant variants replace the configured ones by name.
+ * Theme variants: a name, the colour slots it overrides and the tokens it overrides. A name that is
+ * not a lowercase word, a slot the palette does not have, a colour that is not a colour, and a
+ * token that fails the check `theme.tokens` applies are dropped, and a variant left with no slot
+ * and no token is dropped with them. Tenant variants replace the configured ones by name.
  */
 export function variantsFrom(
-    base: Readonly<Record<string, Partial<ThemeColors>>> | undefined,
+    base: Readonly<Record<string, ThemeVariant>> | undefined,
     input: unknown,
-): Record<string, Partial<ThemeColors>> | undefined {
-    const out: Record<string, Partial<ThemeColors>> = { ...base };
+): Record<string, ThemeVariant> | undefined {
+    const out: Record<string, ThemeVariant> = { ...base };
     if (isRecord(input)) {
         const known = new Set(Object.keys(DEFAULT_THEME.colors));
         for (const [name, spec] of Object.entries(input)) {
@@ -435,10 +448,52 @@ export function variantsFrom(
             for (const [slot, value] of Object.entries(spec)) {
                 if (known.has(slot) && typeof value === "string" && COLOR.test(value)) slots[slot] = value;
             }
-            if (Object.keys(slots).length > 0) out[name] = slots as Partial<ThemeColors>;
+            const tokens = tokensFrom(undefined, spec.tokens);
+            if (Object.keys(slots).length > 0 || tokens) {
+                out[name] = { ...(slots as Partial<ThemeColors>), ...(tokens ? { tokens } : {}) };
+            }
         }
     }
     return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/*
+ * The theme is resolved on every request of a request-time site, so a name that names no variant is
+ * said once, as the font and analytics warnings are. Bounded, and emptied rather than trimmed when
+ * it fills.
+ */
+const SAID_MAX = 200;
+const said = new Set<string>();
+
+function sayOnce(message: string): void {
+    if (said.has(message)) return;
+    if (said.size >= SAID_MAX) said.clear();
+    said.add(message);
+    console.warn(message);
+}
+
+/** For tests: say every theme warning again. */
+export function forgetThemeWarnings(): void {
+    said.clear();
+}
+
+/**
+ * The dark variant: the configured name when it still names a variant, replaced by `input` when that
+ * is text naming one of `variants`. Text that names none is dropped, said once, and the configured
+ * name stands. Anything else, blank included, leaves the configured name as it was.
+ */
+export function darkVariantFrom(
+    base: string | undefined,
+    variants: Readonly<Record<string, ThemeVariant>> | undefined,
+    input: unknown,
+): string | undefined {
+    const has = (name: string) => variants !== undefined && Object.hasOwn(variants, name);
+    const kept = base !== undefined && has(base) ? base : undefined;
+    const name = typeof input === "string" ? input.trim() : "";
+    if (name === "") return kept;
+    if (has(name)) return name;
+    sayOnce(`theme: darkVariant ${JSON.stringify(name.slice(0, 40))} is not one of the theme's variants, so it is ignored`);
+    return kept;
 }
 
 export function resolveTheme(input: PressThemeInput | undefined): PressTheme {
@@ -450,6 +505,7 @@ export function resolveTheme(input: PressThemeInput | undefined): PressTheme {
     const tones = tonesFrom(undefined, input?.tones, { colors, tokens });
     const recipes = recipesFrom(undefined, input?.recipes);
     const variants = variantsFrom(undefined, input?.variants);
+    const darkVariant = darkVariantFrom(undefined, variants, input?.darkVariant);
     return {
         colors,
         fonts: { ...DEFAULT_THEME.fonts, ...input?.fonts },
@@ -463,6 +519,7 @@ export function resolveTheme(input: PressThemeInput | undefined): PressTheme {
         ...(tones ? { tones } : {}),
         ...(recipes ? { recipes } : {}),
         ...(variants ? { variants } : {}),
+        ...(darkVariant ? { darkVariant } : {}),
     };
 }
 
@@ -658,7 +715,10 @@ export function liveTheme(theme: PressTheme): PressTheme {
     return { ...theme, colors };
 }
 
-/** Attribute on the root element that names the variant in force. Absent means the base theme. */
+/**
+ * Attribute on the root element that names the variant in force. Absent means the visitor has picked
+ * nothing: the base theme, or the dark variant where the system prefers dark and the theme has one.
+ */
 export const VARIANT_ATTRIBUTE = "data-theme-variant";
 
 export function themeVariablesCss(theme: PressTheme): string {
@@ -689,16 +749,29 @@ export function themeVariablesCss(theme: PressTheme): string {
             .map(([name, value]) => `${name}:${declarationValue(value)}`)
             .join(";");
     const root = `:root{${declarations(vars)}}`;
-    const variants = Object.entries(theme.variants ?? {}).map(([name, slots]) => {
-        const merged = mergeColors(c, slots);
-        return `:root[${VARIANT_ATTRIBUTE}="${name}"]{${declarations([...colorVariables(merged), ...slotVariables(merged)])}}`;
-    });
+    // A name is written into a selector, so one that is not a plain word is left out here as well as
+    // where variants are read, for a theme built by hand.
+    const named = Object.entries(theme.variants ?? {}).filter(([name]) => TONE_NAME.test(name));
+    const written = ({ tokens: overrides, ...slots }: ThemeVariant) => {
+        const merged = mergeColors(c, slots as Partial<Record<string, string>>);
+        const own = Object.entries(overrides ?? {})
+            .filter(([name]) => TOKEN_NAME.test(name))
+            .map(([name, value]): [string, string] => [`--t-${name}`, value]);
+        return declarations([...colorVariables(merged), ...slotVariables(merged), ...own]);
+    };
+    const variants = named.map(([name, spec]) => `:root[${VARIANT_ATTRIBUTE}="${name}"]{${written(spec)}}`);
+    // Only where the visitor has picked nothing: a pick, the base theme included, sets the attribute.
+    // That makes this rule and the attribute rules exclusive, so their order and weight do not matter.
+    const dark = named.find(([name]) => name === theme.darkVariant);
+    const preferred = dark
+        ? `@media (prefers-color-scheme:dark){:root:not([${VARIANT_ATTRIBUTE}]){${written(dark[1])}}}`
+        : "";
     const registered = legacy.map(([name, role]) => {
         const value = declarationValue(f[role]);
         const initial = PLAIN_FONT_STACK.test(value) ? value : DEFAULT_THEME.fonts[role];
         return `@property ${name}{syntax:"*";inherits:true;initial-value:${initial}}`;
     });
-    return root + variants.join("") + registered.join("");
+    return root + variants.join("") + preferred + registered.join("");
 }
 
 /*

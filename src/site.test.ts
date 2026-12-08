@@ -24,7 +24,8 @@ const { applySiteSettings, normaliseHost, resolveSite, siteConfig, siteFromRoute
 const { createFeed } = await import("./routes/feed.js");
 const { createSitemap } = await import("./routes/sitemap.js");
 const { createRobots } = await import("./routes/robots.js");
-const { DEFAULT_THEME } = await import("./theme.js");
+const { DEFAULT_THEME, forgetThemeWarnings, themeVariablesCss } = await import("./theme.js");
+const { variantScript } = await import("./screens/theme-variants.js");
 
 const CMS = "http://cms.test";
 
@@ -540,6 +541,80 @@ describe("applySiteSettings", () => {
     });
 
     const base = { ...defineConfig({ sites: {}, site: { name: "Fallback" }, theme: { colors: { accent: "#000001" } } }), tenant: "t" };
+
+    it("reads a tenant's variants with tokens, and the variant it names as the dark one", () => {
+        const saved = applySiteSettings(
+            base,
+            {
+                Variants: { dark: { ink: "#fff", tokens: { accent: "#FF8A65", "bad name": "#fff" } } },
+                DarkVariant: " dark ",
+            },
+            null,
+        );
+
+        expect(saved.theme.variants).toEqual({ dark: { ink: "#fff", tokens: { accent: "#FF8A65" } } });
+        expect(saved.theme.darkVariant).toBe("dark");
+    });
+
+    it("keeps the configured dark variant when the tenant names none, and when it names one that is not there", () => {
+        forgetThemeWarnings();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const configured = {
+            ...defineConfig({
+                sites: {},
+                site: { name: "Fallback" },
+                theme: { darkVariant: "night", variants: { night: { pageBg: "#101010" } } },
+            }),
+            tenant: "t",
+        };
+
+        expect(applySiteSettings(configured, {}, null).theme.darkVariant).toBe("night");
+        expect(applySiteSettings(configured, { DarkVariant: "" }, null).theme.darkVariant).toBe("night");
+        expect(applySiteSettings(configured, { DarkVariant: "gone" }, null).theme.darkVariant).toBe("night");
+        expect(applySiteSettings(configured, { DarkVariant: "dusk", Variants: { dusk: { ink: "#eee" } } }, null).theme.darkVariant).toBe("dusk");
+        expect(warn).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+    });
+
+    it("ignores a DarkVariant that is not the name of a variant, and writes nothing of it", () => {
+        forgetThemeWarnings();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const hostile = 'x"]{}</style>';
+        for (const bad of [5, null, {}, [], hostile, "Dark", "constructor", "__proto__"]) {
+            const { theme } = applySiteSettings(base, { Variants: { dark: { ink: "#fff" } }, DarkVariant: bad }, null);
+            const css = themeVariablesCss(theme);
+            const script = variantScript(theme) ?? "";
+
+            expect(theme.darkVariant).toBeUndefined();
+            expect(css).not.toContain("@media");
+            expect(script).not.toContain("_base");
+            for (const text of [css, script]) expect(text).not.toMatch(/x"\]|<\/style|<\/script/);
+        }
+        vi.restoreAllMocks();
+    });
+
+    it("keeps hostile variant names and keys out of the css and the script", () => {
+        const sent = JSON.parse(
+            '{"__proto__":{"pageBg":"#fff"},"x\\"]{}</style><script>":{"pageBg":"#fff"},' +
+                '"constructor":{"tokens":{"__proto__":"#fff","a}":"#fff","b":"red;}</style>"}},' +
+                '"ok":{"pageBg":"#101010","tokens":{"__proto__":"#fff","fine":"#00ff00"}}}',
+        );
+        const { theme } = applySiteSettings(base, { Variants: sent, DarkVariant: "ok" }, null);
+        const css = themeVariablesCss(theme);
+        const script = variantScript(theme) ?? "";
+
+        expect(Object.keys(theme.variants ?? {})).toEqual(["ok"]);
+        expect(Object.getPrototypeOf(theme.variants)).toBe(Object.prototype);
+        expect(Object.getPrototypeOf(theme.variants?.ok.tokens)).toBe(Object.prototype);
+        expect(theme.variants?.ok.tokens).toEqual({ fine: "#00ff00" });
+        expect(theme.darkVariant).toBe("ok");
+        expect(css).toContain("@media");
+        for (const text of [css, script]) expect(text).not.toMatch(/x"\]|<\/style|<\/script|<script|__proto__|constructor|--t-a\}/);
+    });
+
+    it("leaves a tenant with no dark variant without one", () => {
+        expect(applySiteSettings(base, { Variants: { dark: { ink: "#fff" } } }, null).theme).not.toHaveProperty("darkVariant");
+    });
 
     it("reads a collection blocksField and drops one that is not a data field name", () => {
         const read = (blocksField: unknown) =>
