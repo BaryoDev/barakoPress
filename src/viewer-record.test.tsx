@@ -60,6 +60,7 @@ vi.mock("next/link", () => ({
 const { defineConfig } = await import("./config.js");
 const { forgetCachedReads } = await import("./delivery.js");
 const { VIEWER_COOKIE } = await import("./viewer.js");
+const { cookieName } = await import("./base-path.js");
 const { createPage, createViewerPage } = await import("./screens/page.js");
 const { createViewerTransitionRoute } = await import("./routes/viewer-transition.js");
 
@@ -292,7 +293,8 @@ describe("a record panel", () => {
     describe("the form action", () => {
         const actionOf = async () => {
             addPage("desk", [panel(), approve]);
-            jar[VIEWER_COOKIE] = ANA_TOKEN;
+            // Under a base path the viewer cookie is read under its prefixed name, so set it under the name the code reads.
+            jar[cookieName(VIEWER_COOKIE)] = ANA_TOKEN;
             const out = await html(createViewerPage(config)(at("desk", { record: ID })));
             // React writes a form's own attributes (data-press, style) before its action and method, so find the
             // opening tag first and read the action out of it, whatever the order.
