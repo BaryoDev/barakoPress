@@ -275,7 +275,7 @@ export type {
 } from "./screens/collection.js";
 export type { PostViewProps } from "./screens/post-view.js";
 export { ArticleView } from "./screens/article-view.js";
-export type { ArticleRelated, ArticleViewProps } from "./screens/article-view.js";
+export type { ArticleRelated, ArticleViewProps, BodyPiece } from "./screens/article-view.js";
 export {
     EditLink,
     SearchBox,

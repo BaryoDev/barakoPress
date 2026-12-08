@@ -283,7 +283,9 @@ async function bindList(blocks: ResolvedBlock[], frame: Frame, ctx: BindContext)
             break;
         }
         ctx.budget[counter]--;
-        out.push(...(await bindBlock(block, frame, ctx)));
+        const bound = await bindBlock(block, frame, ctx);
+        // A block that became several, or one, keeps its name on each, so a post body can still place it.
+        out.push(...(block.id === undefined ? bound : bound.map((b) => ({ ...b, id: block.id }))));
     }
     return out;
 }

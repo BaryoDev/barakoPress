@@ -41,7 +41,7 @@ merged over the configured collections by key. A build-time site passes `collect
 | `index` | Whether the root catch-all serves an index at the route. On unless `false`; the derived `author` and `category` have it off, so `/authors` stays a 404 unless a route file mounts it. An object is the index's copy, and the index is on. See below |
 | `indexPage` | A site path such as `/site/blog`. The blocks of the page served there are drawn above the list on the index. See below |
 | `defaultAuthor` | The byline name on an entry that names no author, on its card and on its `article` page |
-| `blocksField` | The data field on an entry that holds blocks. They are drawn on its detail page after the view; a field that is missing or not a list of blocks draws nothing |
+| `blocksField` | The data field on an entry that holds blocks. They are drawn on its detail page after the view; a field that is missing or not a list of blocks draws nothing. On an article layout the body can place them, see below |
 | `detailBlocks` | A list of blocks drawn on each entry's detail page in place of the built-in view. `{{item.Field}}` reads the entry, as in a `repeat` row. See below |
 | `pageSize`, `label`, `noun` | Items on the index, its heading, and how a count reads |
 | `colorBy` | A choice field whose option colours the item. See below |
@@ -141,6 +141,36 @@ byline) did not come back, or a collection with no reference at all, is signed w
 
 `blocksField` names a field of block data on the entry, such as `Blocks`. The detail page draws those blocks
 after the entry's own view, so a profile can carry its own composed content. Unset, the page is unchanged. Whoever can edit the entry authors those blocks.
+
+**Blocks between the paragraphs of a body.** On a collection whose `layout` is `"article"` (the blog's posts are
+one) and that sets `blocksField`, the body can place one of the entry's blocks where it belongs. Write the marker
+alone on its own line, with a blank line either side:
+
+```markdown
+The harbour levy passed on Tuesday.
+
+{{block:levy-chart}}
+
+What it means for ferry fares follows.
+```
+
+The id is the block's own `id`, a key beside its `type` and `props` in the stored list:
+`{ "id": "levy-chart", "type": "richText", "props": { "markdown": "..." } }`. An id is a letter or digit,
+then letters, digits, `_` and `-`, up to 64 characters. A block whose `id` is missing, is not a string or does not
+fit that rule is drawn after the view as before and cannot be placed. If two blocks of the list share an id, the
+first can be placed and the other is drawn after the view; the log says so once.
+
+Anything else on the line leaves it as text: `See {{block:a}}`, `{{block:a}} and more` and two markers on one
+line are all prose, and so is a marker inside a fenced code block. A marker may have spaces or tabs around it.
+A block is drawn once, at the first marker that names it. A marker that names no block of the entry (a wrong
+id, a block this viewer may not see, an id that is not an id, or a second marker for a block already placed) draws
+nothing and is said once in the server log. The line is taken out and the paragraphs either side join. A body holds
+at most 100 markers; past that they stay text. A block the body placed is not drawn again after the view. The
+blocks it did not place follow the view in their stored order. A collection with no `blocksField`, a body with no
+marker and a `view` of your own are drawn as they were: a custom `view` that draws the body through `ArticleView`
+sets `bodyBlocks: true` on `createCollectionDetail` and passes the `bodyPieces` it is given on to it.
+
+The console cannot set a block's `id` yet. Until it can, set it through the API or in an import.
 
 `detailBlocks` is a list of blocks stored in the collection's settings. On an entry's page they are drawn instead
 of the built-in view, with `item` bound to the entry, so `{{item.Name}}` is its name and a whole-value
