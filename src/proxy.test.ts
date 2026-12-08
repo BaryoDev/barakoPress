@@ -194,6 +194,16 @@ describe("the proxy", () => {
         }
     });
 
+    it("leaves the social sign-in callback alone only when viewer sessions are on", async () => {
+        const on = defineConfig({ sites: {}, cmsUrl: CMS, viewerSessions: true });
+        for (const path of ["/auth/social", "/auth/social/", "/AUTH/Social"]) {
+            expect(rewriteOf(await createPressProxy(on)(request("baryo.dev", path)))).toBeNull();
+        }
+        // A page of a tenant at a neighbouring path is still its own, and so is this one when sessions are off.
+        expect(rewriteOf(await createPressProxy(on)(request("baryo.dev", "/auth/social-help")))).toBe("/_press/baryo~public~baryo.dev/auth/social-help");
+        expect(rewriteOf(await createPressProxy(config)(request("baryo.dev", "/auth/social")))).toBe("/_press/baryo~public~baryo.dev/auth/social");
+    });
+
     it("says no cache between here and the visitor", async () => {
         const proxy = createPressProxy(config);
         const res = await proxy(request("baryo.dev", "/"));

@@ -105,6 +105,25 @@ decision, not the engine's.
 | `app/%5Fshare/route.ts` | `GET` | `createSharePage(config)` |
 | `app/api/share/redeem/route.ts` | `POST` | `createShareRedeemRoute(config)` |
 
+### Signing viewers in with Google, GitHub or Facebook
+
+With `viewerSessions: true`, the `viewerSignIn` block also draws "Continue with Google", "Continue
+with GitHub" and "Continue with Facebook" for the providers barakoCMS lists for the tenant. Mount two
+routes, both of which answer 404 while `viewerSessions` is off:
+
+| Create | Export | From |
+| --- | --- | --- |
+| `app/api/viewer/social/route.ts` | `GET` | `createViewerSocialStartRoute(config)` |
+| `app/auth/social/route.ts` | `GET` | `createViewerSocialCallbackRoute(config)` |
+
+The CMS needs `ExternalAuth:CodeHandoff` set to `true` (barakoCMS 5.5.0 or later). With it off, the
+CMS sends the tokens back in a URL fragment that a server never sees, so a visitor who clicks a
+button lands back on the page they started from with "Could not sign in with that account", the server log says
+once that a social sign-in came back with no code, and no session starts. Press and the API also have
+to answer on one host name, with `/api/auth/` sent to the API, because the CMS's `social_device`
+cookie has no `Domain`. `PRESS_SECRET` has to be set, or the buttons do not show. The setup, the flow
+and what each cookie does are in [Pages, signing in with Google, GitHub or Facebook](https://github.com/BaryoDev/barakoPress/blob/master/docs/pages.md#signing-in-with-google-github-or-facebook).
+
 `createHome` serves whatever the tenant picked for `/`: the page at `HomePath`, the index of
 `HomeCollection`, or the post index when it picked neither, which is what `createBlogIndex` did and
 still does for a site that mounts that instead.

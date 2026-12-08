@@ -116,7 +116,8 @@ function sessionEnd(expiresAt: number, now: number): { expires: number; maxAge: 
     return maxAge > 0 ? { expires, maxAge } : null;
 }
 
-const cookie = (name: string, value: string, maxAge: number) =>
+/** A `Set-Cookie` value for a session cookie: host scoped, HttpOnly, Secure, SameSite=Lax. */
+export const cookieHeader = (name: string, value: string, maxAge: number) =>
     `${cookieName(name)}=${value}; Path=${cookiePath()}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
 /*
@@ -178,7 +179,7 @@ export function createShareRedeemRoute(base: PressConfig) {
             if (!config.holding) return redirect("/");
             const end = sessionEnd(siteExpiry, now);
             if (!end) return refused();
-            return redirect("/", cookie(SHARE_COOKIE, signShareCookie(config.tenant, end.expires, secret), end.maxAge));
+            return redirect("/", cookieHeader(SHARE_COOKIE, signShareCookie(config.tenant, end.expires, secret), end.maxAge));
         }
 
         if (opened.kind !== "entry" && opened.kind !== "page") return refused();
@@ -188,7 +189,7 @@ export function createShareRedeemRoute(base: PressConfig) {
         const sealed = sealLinkCookie({ tenant: config.tenant, key, path, expires: end.expires }, secret);
         if (!sealed) return refused();
         // Each segment encoded, since a Location header carries ASCII only. The key is not in it.
-        return redirect(path.split("/").map(encodeURIComponent).join("/"), cookie(LINK_COOKIE, sealed, end.maxAge));
+        return redirect(path.split("/").map(encodeURIComponent).join("/"), cookieHeader(LINK_COOKIE, sealed, end.maxAge));
     };
 }
 

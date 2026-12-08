@@ -19,3 +19,24 @@ export function sitePath(value: unknown, fallback = "/"): string {
     if (url.origin !== PLACEHOLDER || url.pathname.startsWith("//")) return fallback;
     return `${url.pathname}${url.search}${url.hash}`;
 }
+
+/**
+ * Where to send a visitor after a sign-in: `sitePath`, and then the same check on the path as the
+ * browser will finally read it. `sitePath` looks at the text as written, so `/%2f%2fhost` passes it.
+ * That one is harmless in a `Location` header today, but a proxy or a client that decodes once would
+ * read `//host`. The path is decoded once here, and one that does not decode, or decodes to a
+ * protocol-relative path, a backslash or a control character, falls back.
+ */
+export function returnPath(value: unknown, fallback = "/"): string {
+    const path = sitePath(value, fallback);
+    const end = path.search(/[?#]/);
+    const pathname = end < 0 ? path : path.slice(0, end);
+    let decoded: string;
+    try {
+        decoded = decodeURIComponent(pathname);
+    } catch {
+        return fallback;
+    }
+    if (decoded.startsWith("//") || /[\u0000-\u001f\u007f\\]/.test(decoded)) return fallback;
+    return path;
+}

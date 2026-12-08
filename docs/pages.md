@@ -532,4 +532,80 @@ why. The block draws nothing for a viewer who is already signed in, and nothing 
 is off. It is a `perViewer` block, so only a `createViewerPage` route shows it. The token is never in
 its markup, props or the redirect.
 
-Not built yet: token refresh.
+### Signing in with Google, GitHub or Facebook
+
+With `viewerSessions` on, the sign-in block can also offer "Continue with Google", "Continue with
+GitHub" and "Continue with Facebook". A link shows for each provider that `GET /api/auth/providers`
+lists for this tenant, under the password form. A CMS that cannot be asked, or lists none, leaves the
+form as it was.
+
+```ts
+// app/api/viewer/social/route.ts
+export const GET = createViewerSocialStartRoute(config);
+// app/auth/social/route.ts, the path barakoCMS sends the browser back to
+export const GET = createViewerSocialCallbackRoute(config);
+```
+
+What has to be true:
+
+- barakoCMS 5.5.0 or later with `ExternalAuth:CodeHandoff` set to `true`. Left off, the CMS puts the
+  tokens in a URL fragment that no server reads.
+- Press and the API answer on one host. The CMS ties a sign-in to the browser with a cookie named
+  `social_device` that has no `Domain`, so it reaches Press only when both are served from the same
+  host name. Send `/api/auth/` to the API from the site's own host, and set the API's `App:BaseUrl`
+  to the site's public URL, since the provider's callback and the return to `/auth/social` are both
+  built from it. The shipped `Caddyfile` serves the API on its own name and needs this added to the
+  site block:
+
+  ```
+  handle /api/auth/* {
+      reverse_proxy api:8080
+  }
+  handle {
+      reverse_proxy site:3000
+  }
+  ```
+
+- Each provider's redirect URL is `{App:BaseUrl}/api/auth/{google,github,facebook}/callback`, as in
+  the CMS's `docs/social-sign-in.md`.
+- `PRESS_SECRET` (or `PRESS_PREVIEW_SECRET`) is set, 32 characters or more. It signs the cookie below.
+  Without it the links do not show.
+- A site under `BASE_PATH` keeps `/api/auth/` at the root of the host. The two Press routes and the
+  cookies carry the prefix, the CMS start link does not.
+
+The flow, and which cookie goes where:
+
+1. The visitor follows a link to `/api/viewer/social?provider=google&next=/where/they/were`. A link
+   from a page on another site is refused. Press checks the provider against the CMS's list, sets
+   `__Host-press-social` (signed, `HttpOnly`, `Secure`, `SameSite=Lax`, ten minutes) holding the
+   return path and the tenant, and redirects to `/api/auth/google/start?club={tenant}` on the same
+   host. The location is built from the config, never from the request's host.
+2. The CMS sets `social_device` and sends the browser to the provider and back to its own callback,
+   which redirects to `{App:BaseUrl}/auth/social?code=...`.
+3. Press checks that its own cookie is present, signed and for this tenant. Then it posts the code
+   to `POST /api/auth/social/exchange` with the tenant and only the `social_device` cookie. No other
+   cookie of the visitor's goes to the CMS. It does not retry: a code works once.
+4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in. The
+   response is a redirect to the return path, which also clears both cookies and carries
+   `Referrer-Policy: no-referrer`. A bad, used or expired code, a missing cookie, a timeout or a
+   server error is the same redirect with `?signin=social` and no session.
+
+The code is in the callback URL because the CMS puts it there. It is good for sixty seconds, works
+once and only for the browser that started the sign-in, so a copy from a log opens nothing, but do
+not keep query strings of `/auth/social` in your proxy's access log anyway. Press never logs the URL
+or the code, and the token is never in a URL, a page or a log line.
+
+An account with a second factor gets `?signin=mfa` and no session. The sign-in block says the site
+cannot ask for a second step yet. The password path has no such step either: an account with a
+second factor cannot sign in with a password here.
+
+A provider that the visitor cancels, or that the CMS refuses, sends the browser to `/login?fberror=...`
+on the site. Put a sign-in block on a page at `/login` and bind its `error` field to
+`{{query.fberror}}`: any value shows the same generic line, never the CMS's text.
+
+The provider list is read like any other tenant read: it carries the tenant, is cached and tagged
+under it, has the usual timeout, and a failure hides the links. A change to a tenant's providers
+shows when its tag is next purged or the backstop runs out.
+
+Not built yet: token refresh, and a step for an account with a second factor, on the password and
+the social path alike.

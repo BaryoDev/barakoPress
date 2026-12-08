@@ -1,0 +1,631 @@
+import type { ReactNode } from "react";
+import { prerender } from "react-dom/static";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/*
+ * Social sign-in for viewers: the start route, the callback, the state cookie and the buttons.
+ * The CMS is a fetch stub that records what Press really sends it, and the viewer cookie jar is
+ * whatever `next/headers` is told. Every Set-Cookie asserted on the redirects is the real header.
+ */
+
+const SECRET = "a-social-secret-that-is-long-enough-0123456789";
+const CODE = "q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c";
+const DEVICE = "dev1ce0cookie0value0from0the0cms0start0route00";
+const REFRESH = "refresh-token-the-browser-must-never-see";
+const CHALLENGE = "mfa-challenge-token-the-browser-must-never-see";
+const jwt = (claims: Record<string, unknown>) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signaturepart`;
+const tokenFor = (seconds: number) => jwt({ sub: "u-1", exp: Math.floor(Date.now() / 1000) + seconds });
+
+type Written = { name: string; value: string; options: Record<string, unknown> };
+let jar: Record<string, string> = {};
+let sets: Written[] = [];
+vi.mock("next/headers", () => ({
+    headers: async () => new Headers({ host: "viewer.example" }),
+    cookies: async () => ({
+        get: (name: string) => (name in jar ? { name, value: jar[name] } : undefined),
+        set: (name: string, value: string, options: Record<string, unknown>) => {
+            sets.push({ name, value, options });
+            if (options.maxAge === 0) delete jar[name];
+            else jar[name] = value;
+        },
+    }),
+}));
+vi.mock("next/navigation", () => ({
+    notFound: () => {
+        throw Object.assign(new Error("NEXT_NOT_FOUND"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+    },
+    redirect: (to: string) => {
+        throw Object.assign(new Error(`NEXT_REDIRECT ${to}`), { digest: "NEXT_REDIRECT" });
+    },
+    permanentRedirect: (to: string) => {
+        throw Object.assign(new Error(`NEXT_REDIRECT ${to}`), { digest: "NEXT_REDIRECT" });
+    },
+}));
+vi.mock("next/server", () => ({ connection: async () => {} }));
+vi.mock("next/link", () => ({
+    default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
+        <a href={href} {...rest}>
+            {children}
+        </a>
+    ),
+}));
+
+const { defineConfig } = await import("./config.js");
+const { forgetCachedReads, cacheTagFor } = await import("./delivery.js");
+const { VIEWER_COOKIE, signIn, signOut } = await import("./viewer.js");
+const { returnPath } = await import("./site-path.js");
+const { sealState, SOCIAL_COOKIE } = await import("./viewer-social.js");
+const { createViewerSocialStartRoute, createViewerSocialCallbackRoute } = await import("./routes/viewer-social.js");
+const { createViewerPage } = await import("./screens/page.js");
+const { createBlockRegistry } = await import("./blocks/registry.js");
+
+const CMS = "https://cms.test";
+const site = { name: "Test", url: "https://test.example" };
+const on = defineConfig({ site, cmsUrl: CMS, tenant: "t", viewerSessions: true });
+const off = defineConfig({ site, cmsUrl: CMS, tenant: "t" });
+const other = defineConfig({ site, cmsUrl: CMS, tenant: "u", viewerSessions: true });
+const quick = defineConfig({ site, cmsUrl: CMS, tenant: "t", viewerSessions: true, cmsTimeoutMs: 40 });
+
+interface Call {
+    path: string;
+    search: string;
+    method: string;
+    headers: Headers;
+    body: string | null;
+    init: RequestInit | undefined;
+}
+let calls: Call[] = [];
+let providersAnswer: () => Response | Promise<Response>;
+let exchangeAnswer: (code: string) => Response | Promise<Response>;
+const spent = new Set<string>();
+
+const PROVIDERS = { facebook: false, google: true, linkedin: true, github: true, oidc: [{ name: "corp", displayName: "Corp" }] };
+const GOOD = () =>
+    Response.json({ token: tokenFor(7200), refreshToken: REFRESH, requiresMfa: false, mfaChallengeToken: null, club: "t" });
+
+function cms() {
+    return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const body = typeof init?.body === "string" ? init.body : null;
+        calls.push({ path: url.pathname, search: url.search, method: init?.method ?? "GET", headers: new Headers(init?.headers), body, init });
+        if (url.pathname === "/api/auth/providers") return providersAnswer();
+        if (url.pathname === "/api/auth/social/exchange") return exchangeAnswer((JSON.parse(body ?? "{}") as { code: string }).code);
+        if (url.pathname === "/api/auth/login") return Response.json({ token: tokenFor(3600), expiry: new Date(Date.now() + 3_600_000).toISOString() });
+        if (url.pathname === "/api/public/page/home") {
+            return Response.json({
+                id: "p1",
+                slug: "home",
+                data: { Title: "Home", Blocks: [{ type: "viewerSignIn", props: { next: "/members", error: "social" } }] },
+            });
+        }
+        return new Response("", { status: 404 });
+    });
+}
+
+const exchanges = () => calls.filter((c) => c.path === "/api/auth/social/exchange");
+const providerReads = () => calls.filter((c) => c.path === "/api/auth/providers");
+
+let consoleSpies: { mock: { calls: unknown[][] } }[] = [];
+const logged = () => JSON.stringify(consoleSpies.flatMap((s) => s.mock.calls));
+
+beforeEach(() => {
+    forgetCachedReads();
+    jar = {};
+    sets = [];
+    calls = [];
+    spent.clear();
+    providersAnswer = () => Response.json(PROVIDERS);
+    // Like the CMS: a code works once, and only with the device cookie it was made for.
+    exchangeAnswer = (code) => {
+        if (code !== CODE || spent.has(code)) return Response.json({ statusCode: 400, message: "The sign-in code is not valid. Please sign in again." }, { status: 400 });
+        spent.add(code);
+        return GOOD();
+    };
+    vi.stubEnv("PRESS_SECRET", SECRET);
+    vi.stubGlobal("fetch", cms());
+    consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+});
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+});
+
+const HOST = "viewer.example";
+const startRequest = (query: Record<string, string>, headers: Record<string, string> = {}) =>
+    new Request(`http://${HOST}/api/viewer/social?${new URLSearchParams(query)}`, {
+        headers: { host: HOST, "sec-fetch-site": "same-origin", ...headers },
+    });
+const callbackRequest = (query: string, cookie?: string) =>
+    new Request(`http://${HOST}/auth/social${query}`, { headers: { host: HOST, "sec-fetch-site": "cross-site", ...(cookie ? { cookie } : {}) } });
+
+const setCookies = (res: Response) => res.headers.getSetCookie();
+const cookieNamed = (res: Response, name: string) => setCookies(res).find((c) => c.startsWith(`${name}=`));
+const stateValue = (res: Response) => cookieNamed(res, SOCIAL_COOKIE)?.split(";")[0].slice(SOCIAL_COOKIE.length + 1) ?? "";
+
+/** Starts a sign-in as a browser would, and returns the state cookie the route set. */
+async function begin(next = "/members", provider = "google", config = on) {
+    const res = await createViewerSocialStartRoute(config)(startRequest({ provider, next }));
+    return { res, state: stateValue(res) };
+}
+
+const cookieHeader = (state: string, device: string | null = DEVICE) =>
+    [`${SOCIAL_COOKIE}=${state}`, device === null ? "" : `social_device=${device}`, `${VIEWER_COOKIE}=old-session`, "theme=dark"].filter(Boolean).join("; ");
+
+/** A whole good sign-in: start, then the callback with the cookies the browser would hold. */
+async function signedIn(next = "/members", config = on) {
+    const { state } = await begin(next, "google", config);
+    return createViewerSocialCallbackRoute(config)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+}
+
+describe("the start route", () => {
+    it("answers 404 and does nothing when viewer sessions are off", async () => {
+        const res = await createViewerSocialStartRoute(off)(startRequest({ provider: "google", next: "/" }));
+        expect(res.status).toBe(404);
+        expect(calls).toHaveLength(0);
+        expect(setCookies(res)).toEqual([]);
+    });
+
+    it("sends the visitor to the CMS start route on this host, with the tenant, and sets the state cookie", async () => {
+        const { res } = await begin("/members", "github");
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe("/api/auth/github/start?club=t");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+        expect(setCookies(res)).toHaveLength(1);
+        expect(setCookies(res)[0]).toMatch(/^__Host-press-social=[\w-]+\.[\w-]{43}; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/);
+    });
+
+    it("builds the location from fixed parts, never from the Host header or the query", async () => {
+        const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "https://evil.example/" }, { host: "evil.example" }));
+        expect(res.headers.get("location")).toBe("/api/auth/google/start?club=t");
+        expect(res.headers.get("location")).not.toContain("evil");
+    });
+
+    it("asks the CMS which providers the tenant offers, with the tenant, and only then redirects", async () => {
+        await begin("/members", "google");
+        expect(providerReads()).toHaveLength(1);
+        expect(providerReads()[0].search).toBe("?club=t");
+        expect(providerReads()[0].headers.get("x-tenant")).toBe("t");
+        expect(providerReads()[0].init?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it.each([["linkedin"], ["facebook"], ["corp"], ["oidc"], ["../google"], ["google/../x"], ["GOOGLE"], [""], ["google\r\nSet-Cookie: a=b"]])(
+        "does not redirect for the provider %j",
+        async (provider) => {
+            const res = await createViewerSocialStartRoute(on)(startRequest({ provider, next: "/members" }));
+            expect(res.status).toBe(303);
+            // Listed by the CMS and unknown to this site (linkedin, oidc), or not listed (facebook), or not a name at all.
+            expect(res.headers.get("location")).toBe("/members?signin=social");
+            expect(setCookies(res)).toEqual([]);
+        },
+    );
+
+    it("answers with the sign-in screen when the provider list cannot be read", async () => {
+        for (const answer of [() => new Response("", { status: 500 }), () => new Response("not json", { status: 200 }), () => Promise.reject(new Error("down"))]) {
+            forgetCachedReads();
+            providersAnswer = answer;
+            const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "/members" }));
+            expect(res.status).toBe(303);
+            expect(res.headers.get("location")).toBe("/members?signin=social");
+            expect(setCookies(res)).toEqual([]);
+        }
+    });
+
+    it("refuses a request that a page on another site started", async () => {
+        const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "/" }, { "sec-fetch-site": "cross-site" }));
+        expect(res.status).toBe(403);
+        expect(calls).toHaveLength(0);
+        expect(setCookies(res)).toEqual([]);
+    });
+
+    it("is off when there is no secret to sign the state cookie with", async () => {
+        vi.stubEnv("PRESS_SECRET", undefined);
+        vi.stubEnv("PRESS_PREVIEW_SECRET", undefined);
+        const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "/members" }));
+        expect(res.headers.get("location")).toBe("/members?signin=social");
+        expect(setCookies(res)).toEqual([]);
+        expect(calls).toHaveLength(0);
+    });
+});
+
+describe("where the visitor goes after sign-in", () => {
+    const refused = ["//evil.example", "https://evil.example", "/\\evil.example", "/%2f%2fevil.example", "/%2F%2Fevil.example", "/%5cevil.example", "/members\nSet-Cookie: a=b", "/%0d%0aSet-Cookie:a=b", "/" + "a".repeat(600), "evil.example", "javascript:alert(1)", "/%zz"];
+
+    it.each(refused.map((v) => [v]))("falls back to / for %j", (value) => {
+        expect(returnPath(value)).toBe("/");
+    });
+
+    it.each(refused.map((v) => [v]))("ends a good sign-in at / for %j", async (value) => {
+        const res = await signedIn(value);
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe("/");
+        expect(jar[VIEWER_COOKIE]).toBeDefined();
+    });
+
+    it("keeps a path on this site as it was written", () => {
+        for (const value of ["/", "/members", "/members?tab=2#top", "/docs/a%20b", "/a%2Fb"]) expect(returnPath(value)).toBe(value);
+    });
+
+    it("sends a good sign-in back to the page it started from, query and fragment included", async () => {
+        const res = await signedIn("/members?tab=2#top");
+        expect(res.headers.get("location")).toBe("/members?tab=2#top");
+    });
+
+    it("does not follow a signed cookie whose path is unsafe", async () => {
+        const forged = sealState("//evil.example", "t", SECRET);
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(forged)));
+        expect(res.headers.get("location")).toBe("/?signin=social");
+        expect(exchanges()).toHaveLength(0);
+    });
+});
+
+describe("the callback with a good code", () => {
+    it("sets the viewer cookie and redirects to the stored path", async () => {
+        const res = await signedIn("/members");
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe("/members");
+        expect(sets).toHaveLength(1);
+        expect(sets[0].name).toBe(VIEWER_COOKIE);
+        expect(sets[0].options).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax", path: "/" });
+        expect(Number(sets[0].options.maxAge)).toBeGreaterThan(7100);
+        expect(Number(sets[0].options.maxAge)).toBeLessThanOrEqual(7200);
+    });
+
+    it("answers no-store with no referrer, so the code does not leave in a Referer", async () => {
+        const res = await signedIn();
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    });
+
+    it("clears the state cookie and the device cookie", async () => {
+        const res = await signedIn();
+        expect(cookieNamed(res, SOCIAL_COOKIE)).toBe("__Host-press-social=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+        expect(cookieNamed(res, "social_device")).toBe("social_device=; Path=/; Max-Age=0; HttpOnly; Secure");
+    });
+
+    it("puts the token in no header and no body of the response", async () => {
+        const res = await signedIn();
+        const text = await res.text();
+        const everything = [text, ...res.headers.values()].join("\n");
+        expect(everything).not.toContain(jar[VIEWER_COOKIE]);
+        expect(everything).not.toContain(REFRESH);
+        expect(everything).not.toContain(CODE);
+        expect(res.headers.get("location")).not.toContain("token");
+    });
+
+    it("asks the CMS to swap the code once, with the device cookie and the tenant", async () => {
+        await signedIn();
+        expect(exchanges()).toHaveLength(1);
+        const [call] = exchanges();
+        expect(call.method).toBe("POST");
+        expect(call.search).toBe("");
+        expect(JSON.parse(call.body ?? "")).toEqual({ code: CODE });
+        expect(call.headers.get("cookie")).toBe(`social_device=${DEVICE}`);
+        expect(call.headers.get("x-tenant")).toBe("t");
+        expect(call.init?.signal).toBeInstanceOf(AbortSignal);
+        expect(call.init?.redirect).toBe("manual");
+    });
+
+    it("sends none of the visitor's other cookies to the CMS", async () => {
+        await signedIn();
+        const sent = exchanges()[0].headers;
+        expect(sent.get("cookie")).not.toContain(VIEWER_COOKIE);
+        expect(sent.get("cookie")).not.toContain("theme");
+        expect(sent.get("cookie")).not.toContain(SOCIAL_COOKIE);
+        expect(sent.get("authorization")).toBeNull();
+    });
+
+    it("lets the cookie live as long as the token, up to a day, and an hour when the token names no expiry", async () => {
+        for (const [token, least, most] of [
+            [tokenFor(7200), 7100, 7200],
+            [tokenFor(10 * 86_400), 86_390, 86_400],
+            [jwt({ sub: "u-1" }), 3600, 3600],
+        ] as const) {
+            sets = [];
+            spent.clear();
+            exchangeAnswer = () => Response.json({ token, refreshToken: REFRESH, requiresMfa: false, club: "t" });
+            await signedIn();
+            expect(Number(sets[0].options.maxAge)).toBeGreaterThanOrEqual(least);
+            expect(Number(sets[0].options.maxAge)).toBeLessThanOrEqual(most);
+        }
+    });
+
+    it("works through a base path, where the cookies are __Secure- and scoped to it", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        const { res, state } = await begin("/members");
+        expect(res.headers.get("location")).toBe("/api/auth/google/start?club=t");
+        expect(setCookies(res)[0]).toMatch(/^__Secure-press-social=[\w-]+\.[\w-]{43}; Path=\/kape-ana; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/);
+        const done = await createViewerSocialCallbackRoute(on)(
+            callbackRequest(`?code=${CODE}`, [`__Secure-press-social=${state}`, `social_device=${DEVICE}`].join("; ")),
+        );
+        expect(done.headers.get("location")).toBe("/kape-ana/members");
+        expect(sets[0].name).toBe("__Secure-press-viewer");
+        expect(sets[0].options.path).toBe("/kape-ana");
+    });
+});
+
+describe("the viewer cookie has one writer", () => {
+    const attributes = ({ name, options }: Written) => ({ name, ...options, maxAge: undefined });
+
+    it("writes the same name and attributes for a password, a social sign-in and a sign-out", async () => {
+        await signIn(on, { username: "ana", password: "pw" });
+        await signedIn();
+        await signOut();
+        const [password, social, out] = sets;
+        expect(attributes(password)).toEqual({ name: VIEWER_COOKIE, httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: undefined });
+        expect(attributes(social)).toEqual(attributes(password));
+        expect(attributes(out)).toEqual(attributes(password));
+        expect(out.options.maxAge).toBe(0);
+    });
+
+    it("does the same under a base path", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        await signIn(on, { username: "ana", password: "pw" });
+        await signedIn();
+        await signOut();
+        expect(new Set(sets.map((s) => JSON.stringify(attributes(s))))).toHaveProperty("size", 1);
+        expect(attributes(sets[0])).toMatchObject({ name: "__Secure-press-viewer", path: "/kape-ana" });
+    });
+});
+
+describe("the callback without a good sign-in", () => {
+    const screen = (res: Response, path = "/members", reason = "social") => {
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe(`${path}?signin=${reason}`);
+        expect(sets).toHaveLength(0);
+        expect(jar[VIEWER_COOKIE]).toBeUndefined();
+        expect(cookieNamed(res, SOCIAL_COOKIE)).toContain("Max-Age=0");
+    };
+
+    it.each([["a bad code", "x".repeat(43)], ["a code the CMS has no record of", "unknown0code0".padEnd(43, "0")]])(
+        "shows the sign-in screen for %s",
+        async (_name, code) => {
+            const { state } = await begin();
+            screen(await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${code}`, cookieHeader(state))));
+            expect(exchanges()).toHaveLength(1);
+        },
+    );
+
+    it("shows the sign-in screen for a code that is already used, and sets no cookie the second time", async () => {
+        const first = await signedIn();
+        expect(first.headers.get("location")).toBe("/members");
+        sets = [];
+        jar = {};
+        const { state } = await begin();
+        screen(await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+    });
+
+    it("shows the sign-in screen for an expired code", async () => {
+        exchangeAnswer = () => Response.json({ statusCode: 400, message: "The sign-in code is not valid. Please sign in again." }, { status: 400 });
+        const { state } = await begin();
+        screen(await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+    });
+
+    it("does not ask the CMS when the device cookie is missing or is not one the CMS sets", async () => {
+        const { state } = await begin();
+        for (const device of [null, "has a space", 'quo"te', "x".repeat(129)]) {
+            sets = [];
+            const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state, device)));
+            screen(res);
+        }
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("does not ask the CMS without a state cookie from this site", async () => {
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, `social_device=${DEVICE}`));
+        screen(res, "/");
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("does not ask the CMS when the state cookie does not verify", async () => {
+        const { state } = await begin("/members");
+        const [payload, signature] = state.split(".");
+        const other = Buffer.from(JSON.stringify({ n: "x", p: "/elsewhere", t: "t", e: Math.floor(Date.now() / 1000) + 300 })).toString("base64url");
+        const forgeries = [
+            "",
+            "garbage",
+            // The first character, since the last one of a 43 character signature carries two unused bits.
+            `${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`,
+            `${other}.${signature}`,
+            sealState("/members", "t", "another-secret-that-is-long-enough-0123456789"),
+            sealState("/members", "u", SECRET),
+            sealState("/members", "t", SECRET, Date.now() - 11 * 60_000),
+            sealState("/members", "t", SECRET, Date.now() + 60 * 60_000),
+        ];
+        for (const forged of forgeries) {
+            sets = [];
+            const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(forged)));
+            screen(res, "/");
+        }
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("does not take a state cookie from another tenant's start", async () => {
+        const { state } = await begin("/members", "google", other);
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        screen(res, "/");
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("shows the sign-in screen, sets no cookie and does not retry when the CMS does not answer in time", async () => {
+        // This stub never answers an exchange, so only the abort signal can end the call.
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+                const url = new URL(String(input));
+                calls.push({ path: url.pathname, search: url.search, method: init?.method ?? "GET", headers: new Headers(init?.headers), body: null, init });
+                if (url.pathname === "/api/auth/providers") return Response.json(PROVIDERS);
+                return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+            }),
+        );
+        const { state } = await begin("/members", "google", quick);
+        screen(await createViewerSocialCallbackRoute(quick)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+        expect(exchanges()).toHaveLength(1);
+    });
+
+    it("does not send the code to a CMS it cannot reach over a protected channel", async () => {
+        const plain = defineConfig({ site, cmsUrl: "http://cms.example", tenant: "t", viewerSessions: true });
+        const { state } = await begin("/members", "google", plain);
+        screen(await createViewerSocialCallbackRoute(plain)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("shows the sign-in screen, sets no cookie and does not retry on a server error", async () => {
+        exchangeAnswer = () => new Response("boom", { status: 500 });
+        const { state } = await begin();
+        screen(await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+        expect(exchanges()).toHaveLength(1);
+    });
+
+    it("shows the sign-in screen when the answer is not usable", async () => {
+        for (const answer of [() => new Response("not json"), () => Response.json({}), () => Response.json({ token: "has a space" }), () => Response.json({ token: tokenFor(-60) })]) {
+            sets = [];
+            exchangeAnswer = answer;
+            const { state } = await begin();
+            screen(await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+        }
+    });
+
+    it("tells the visitor a second step is needed, and does not carry the challenge anywhere", async () => {
+        exchangeAnswer = () => Response.json({ token: null, refreshToken: null, requiresMfa: true, mfaChallengeToken: CHALLENGE, club: "t" });
+        const { state } = await begin();
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        screen(res, "/members", "mfa");
+        expect([...res.headers.entries()].join("\n")).not.toContain(CHALLENGE);
+        expect(await res.text()).not.toContain(CHALLENGE);
+        expect(logged()).not.toContain(CHALLENGE);
+    });
+
+    it("does not ask the CMS when there is no code, and replaces the fragment the CMS may have left", async () => {
+        // ExternalAuth:CodeHandoff off: the tokens are in a fragment no server sees. The empty fragment on the
+        // Location keeps a browser from carrying them on to the next page.
+        const { state } = await begin();
+        for (const query of ["", "?code=", `?code=${"x".repeat(129)}`, "?code=a%20b", "?token=abc"]) {
+            sets = [];
+            const res = await createViewerSocialCallbackRoute(on)(callbackRequest(query, cookieHeader(state)));
+            expect(res.status).toBe(303);
+            expect(res.headers.get("location")).toBe("/members?signin=social#");
+            expect(sets).toHaveLength(0);
+            expect(cookieNamed(res, SOCIAL_COOKIE)).toContain("Max-Age=0");
+        }
+        expect(exchanges()).toHaveLength(0);
+    });
+
+    it("answers 404 and does nothing when viewer sessions are off", async () => {
+        const res = await createViewerSocialCallbackRoute(off)(callbackRequest(`?code=${CODE}`, cookieHeader("x")));
+        expect(res.status).toBe(404);
+        expect(calls).toHaveLength(0);
+        expect(sets).toHaveLength(0);
+        expect(setCookies(res)).toEqual([]);
+    });
+});
+
+describe("what is logged", () => {
+    it("never holds the code, the tokens, the device cookie or the state cookie", async () => {
+        const good = await signedIn();
+        const { state } = await begin();
+        exchangeAnswer = () => new Response("boom", { status: 500 });
+        await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        exchangeAnswer = () => Response.json({ requiresMfa: true, mfaChallengeToken: CHALLENGE, club: "t" });
+        await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        await createViewerSocialCallbackRoute(on)(callbackRequest("", cookieHeader(state)));
+        expect(good.status).toBe(303);
+        const out = logged();
+        for (const secret of [CODE, DEVICE, REFRESH, CHALLENGE, state, jar[VIEWER_COOKIE] ?? "none", "auth/social"]) expect(out).not.toContain(secret);
+    });
+
+    it("logs the status of a failed exchange, so an operator can see it, and nothing else about it", async () => {
+        exchangeAnswer = () => new Response("boom", { status: 502 });
+        const { state } = await begin();
+        await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        expect(logged()).toContain("502");
+    });
+});
+
+describe("the sign-in block", () => {
+    const args = { params: Promise.resolve({ slug: "home" }), searchParams: Promise.resolve({}) };
+    const html = async (config = on) =>
+        (await new Response((await prerender(await createViewerPage(config, createBlockRegistry(config, []))(args))).prelude).text()).replaceAll("<!-- -->", "");
+    const links = (out: string) =>
+        [...out.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1].replaceAll("&amp;", "&"), m[2]]).filter(([href]) => href.includes("/api/viewer/social"));
+
+    it("draws a link for each provider the CMS lists for the tenant, in a fixed order, under the password form", async () => {
+        const out = await html();
+        expect(links(out)).toEqual([
+            ["/api/viewer/social?provider=google&next=%2Fmembers", "Continue with Google"],
+            ["/api/viewer/social?provider=github&next=%2Fmembers", "Continue with GitHub"],
+        ]);
+        expect(out.indexOf('data-press="viewer-sign-in"')).toBeLessThan(out.indexOf('data-press="viewer-social"'));
+        expect(out).toContain("Could not sign in with that account. Try again.");
+    });
+
+    it("reads the provider list for this tenant, tagged for a purge, with a timeout and no redirect followed", async () => {
+        await html(on);
+        await html(other);
+        expect([...new Set(providerReads().map((c) => `${c.search} ${c.headers.get("x-tenant")}`))]).toEqual(["?club=t t", "?club=u u"]);
+        const init = providerReads()[0].init as RequestInit & { next?: { tags?: string[] } };
+        expect(init.next?.tags).toContain(cacheTagFor(on));
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        expect(init.redirect).toBe("error");
+    });
+
+    it("draws the form and no links when the provider list fails, and the page still renders", async () => {
+        for (const answer of [() => new Response("", { status: 500 }), () => new Response("not json"), () => Promise.reject(new Error("down"))]) {
+            forgetCachedReads();
+            providersAnswer = answer;
+            const out = await html();
+            expect(out).toContain('data-press="viewer-sign-in"');
+            expect(out).not.toContain("viewer-social");
+            expect(out).not.toContain("Continue with");
+        }
+    });
+
+    it("draws no links when the CMS lists none of the three", async () => {
+        providersAnswer = () => Response.json({ ...PROVIDERS, google: false, github: false });
+        expect(await html()).not.toContain("Continue with");
+    });
+
+    it("draws no links when there is no secret to sign the state cookie with", async () => {
+        vi.stubEnv("PRESS_SECRET", undefined);
+        vi.stubEnv("PRESS_PREVIEW_SECRET", undefined);
+        const out = await html();
+        expect(out).not.toContain("Continue with");
+        expect(providerReads()).toHaveLength(0);
+    });
+
+    it("draws nothing, and asks the CMS nothing, when viewer sessions are off", async () => {
+        const out = await html(off);
+        expect(out).not.toContain("viewer-sign-in");
+        expect(out).not.toContain("Continue with");
+        expect(providerReads()).toHaveLength(0);
+    });
+
+    it("draws nothing for a viewer who is already signed in, and asks the CMS nothing", async () => {
+        jar[VIEWER_COOKIE] = tokenFor(3600);
+        const base = cms();
+        vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+            new URL(String(input)).pathname === "/api/me" ? Response.json({ userId: "u-1", username: "ana", tenant: "t", roles: [] }) : base(input, init),
+        ));
+        const out = await html();
+        expect(out).not.toContain("Continue with");
+        expect(providerReads()).toHaveLength(0);
+    });
+
+    it("keeps the link on this site whatever an editor wrote in next", async () => {
+        const base = cms();
+        vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+            new URL(String(input)).pathname === "/api/public/page/home"
+                ? Response.json({ id: "p1", slug: "home", data: { Title: "Home", Blocks: [{ type: "viewerSignIn", props: { next: "//evil.example" } }] } })
+                : base(input, init),
+        ));
+        const out = await html();
+        expect(out).not.toContain("evil.example");
+        expect(links(out)[0][0]).toBe("/api/viewer/social?provider=google&next=%2F");
+    });
+
+    it("puts the links under the base path", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        expect(links(await html())[0][0]).toBe("/kape-ana/api/viewer/social?provider=google&next=%2Fmembers");
+    });
+});

@@ -5,6 +5,7 @@ import { tenantServed } from "./delivery.js";
 import {
     isPressPath,
     isRewritten,
+    isSocialCallback,
     pressLinkPath,
     pressPath,
     PRESS_PREFIX,
@@ -95,6 +96,7 @@ export function createPressProxy(config: PressConfig) {
         // make impossible.
         if (isPressPath(pathname)) return noTenant(request);
         if (!config.sites || !isRewritten(pathname)) return NextResponse.next();
+        if (config.viewerSessions === true && isSocialCallback(pathname)) return NextResponse.next();
 
         let found: { tenant: string; host: string | null } | null;
         try {

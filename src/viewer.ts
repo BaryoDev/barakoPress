@@ -88,13 +88,15 @@ export async function signIn(config: PressConfig, credentials: ViewerCredentials
     }
     // The password was right but the device is not approved: the CMS issued no token.
     if (body.requiresDeviceApproval === true) return { ok: false, reason: "approval" };
-    const token = body.token;
-    if (typeof token !== "string" || token === "" || token.length > LONGEST_TOKEN || /[\s;,"\\]/.test(token)) {
-        return { ok: false, reason: "unavailable" };
-    }
-    const maxAge = sessionSeconds(body.expiry);
-    if (maxAge <= 0) return { ok: false, reason: "unavailable" };
+    return (await openSession(body.token, body.expiry)) ? { ok: true } : { ok: false, reason: "unavailable" };
+}
 
+/**
+ * The one writer of the viewer cookie. Password sign-in, social sign-in and sign-out all come
+ * through here, so the attributes cannot drift apart: a different one on any path would be a
+ * session cookie that is weaker, or that a browser refuses, on that path only.
+ */
+async function setViewerCookie(token: string, maxAge: number): Promise<void> {
     (await cookies()).set(cookieName(VIEWER_COOKIE), token, {
         httpOnly: true,
         secure: true,
@@ -102,11 +104,22 @@ export async function signIn(config: PressConfig, credentials: ViewerCredentials
         path: cookiePath(),
         maxAge,
     });
-    return { ok: true };
+}
+
+/**
+ * Starts a session from a token the CMS issued: checks it can live in a cookie, works out how long
+ * it lasts from `expiry` (an ISO time, else an hour), and writes the cookie. False writes nothing.
+ */
+export async function openSession(token: unknown, expiry: unknown): Promise<boolean> {
+    if (typeof token !== "string" || token === "" || token.length > LONGEST_TOKEN || /[\s;,"\\]/.test(token)) return false;
+    const maxAge = sessionSeconds(expiry);
+    if (maxAge <= 0) return false;
+    await setViewerCookie(token, maxAge);
+    return true;
 }
 
 export async function signOut(): Promise<void> {
-    (await cookies()).set(cookieName(VIEWER_COOKIE), "", { httpOnly: true, secure: true, sameSite: "lax", path: cookiePath(), maxAge: 0 });
+    await setViewerCookie("", 0);
 }
 
 /**
