@@ -256,14 +256,10 @@ file says.
 ### A second sign-in step for viewers
 
 An account with a second factor finishes signing in with a code, on the password path and on the
-Google, GitHub and Facebook path. Mount one more route, which answers 404 while `viewerSessions` is off:
-
-| Create | Export | From |
-| --- | --- | --- |
-| `app/api/viewer/verify/route.ts` | `POST` | `createViewerVerifyRoute(config)` |
-
-The `viewerSignIn` block draws the code form by itself. Press keeps the CMS's challenge in an encrypted,
-`HttpOnly` cookie and needs `PRESS_SECRET` for it. See [pages](docs/pages.md#a-second-sign-in-step).
+Google, GitHub and Facebook path. Nothing more is mounted: the code goes to the same
+`app/api/viewer/login/route.ts` as the password, and the `viewerSignIn` block draws the code form by
+itself. Press keeps the CMS's challenge in an encrypted, `HttpOnly` cookie and needs `PRESS_SECRET`
+for it. See [pages](docs/pages.md#a-second-sign-in-step).
 
 ### The environment
 

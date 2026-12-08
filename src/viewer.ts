@@ -40,8 +40,8 @@ export interface ViewerCredentials {
 
 /**
  * `"code"` is a correct password for an account that needs a second step: the challenge is held in
- * its cookie and the visitor is asked for a code. `"mfa"` is the same account on a site that cannot
- * hold the challenge (no secret to seal it with), so the visitor is told to sign in another way.
+ * its cookie and the visitor is asked for a code. `"mfa"` is the same account on a site with no secret
+ * to seal the challenge with, so the visitor is told to sign in another way.
  */
 export type SignInResult =
     | { ok: true }
@@ -98,7 +98,8 @@ export async function signIn(config: PressConfig, credentials: ViewerCredentials
     }
     // The password was right and the account has a second step: the CMS issued a challenge and no token.
     if (body.requiresMfa === true) {
-        return (await holdChallenge(config, body.mfaChallengeToken, returnTo)) ? { ok: false, reason: "code" } : { ok: false, reason: "mfa" };
+        const held = await holdChallenge(config, body.mfaChallengeToken, returnTo);
+        return { ok: false, reason: held === "held" ? "code" : held === "off" ? "mfa" : "unavailable" };
     }
     // The password was right but the device is not approved: the CMS issued no token.
     if (body.requiresDeviceApproval === true) return { ok: false, reason: "approval" };

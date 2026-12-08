@@ -15,7 +15,10 @@ import { shareSecret } from "./site.js";
  * viewer token it is also encrypted, so a copy of the cookie header from a proxy log holds nothing
  * readable, and it is bound to this site's tenant and to the return path the visitor started from.
  *
- * Every exit of the verify route clears it, so a challenge is tried once.
+ * The cookie is kept while the visitor is still on the second step, so a mistyped code costs one call
+ * to the CMS and not a new password sign-in. It is cleared when the step ends (a good code, a cancel) or
+ * when it can no longer be opened (expired, another tenant, two of them), and it dies by itself at five
+ * minutes. The CMS counts wrong codes against the account, and a password sign-in would reset that count.
  *
  * This file imports no sign-in code, so the password path, the social path and the verify route can
  * all use it without importing each other.
@@ -27,9 +30,14 @@ export const CHALLENGE_COOKIE = "__Host-press-mfa";
 /** As long as the CMS keeps a challenge, so the cookie never outlives what it holds. */
 export const CHALLENGE_SECONDS = 5 * 60;
 
-/** A JWT's alphabet and a bound that keeps the sealed cookie well under the 4096 bytes a browser keeps. */
-const CHALLENGE = /^[A-Za-z0-9._-]{1,2048}$/;
+/** A JWT's alphabet. How much of it a cookie can hold is checked when the cookie is made, against the real size. */
+const CHALLENGE = /^[A-Za-z0-9._-]{1,4096}$/;
 const SEALED = /^([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{1,6144})\.([A-Za-z0-9_-]{22})$/;
+
+/** What a browser keeps of one Set-Cookie: the name, the value and the attributes together. */
+const COOKIE_LIMIT = 4096;
+/** The attributes this cookie carries besides its path, with room for an Expires. */
+const COOKIE_ATTRIBUTES = 96;
 const ADDITIONAL_DATA = Buffer.from("press-mfa");
 
 // A key made for this one purpose, so the state cookie's key and the share cookie's never open this.
@@ -78,30 +86,37 @@ export function openChallenge(
 }
 
 let saidNoSecret = false;
+let saidTooLarge = false;
 
 /**
  * Keeps the challenge the CMS issued in the challenge cookie, bound to this site's tenant and to the
- * page the visitor started from. False writes nothing: no secret to seal with, or a value that is not
- * a challenge a cookie can hold. The caller then tells the visitor this site cannot take a second step.
+ * page the visitor started from. Anything but `"held"` writes nothing. `"off"` is a site with no secret to
+ * seal with, and the visitor is told to sign in another way. `"unavailable"` is a value that is not a
+ * challenge a cookie can hold, or one too large for a cookie (an account with many external role grants
+ * gets a long one), and the visitor gets the plain line. Neither logs the challenge.
  */
-export async function holdChallenge(config: PressConfig, challenge: unknown, path: string): Promise<boolean> {
+export async function holdChallenge(config: PressConfig, challenge: unknown, path: string): Promise<"held" | "off" | "unavailable"> {
     const secret = shareSecret();
     if (!secret) {
         if (!saidNoSecret) {
             saidNoSecret = true;
             console.warn("viewer sign-in: PRESS_SECRET (else PRESS_PREVIEW_SECRET) is unset or shorter than 32 characters, so the second sign-in step is off");
         }
-        return false;
+        return "off";
     }
-    if (typeof challenge !== "string" || !CHALLENGE.test(challenge)) return false;
-    (await cookies()).set(cookieName(CHALLENGE_COOKIE), sealChallenge(challenge, returnPath(path), challengeTenant(config), secret), {
-        httpOnly: true,
-        secure: true,
-        sameSite: "lax",
-        path: cookiePath(),
-        maxAge: CHALLENGE_SECONDS,
-    });
-    return true;
+    if (typeof challenge !== "string" || !CHALLENGE.test(challenge)) return "unavailable";
+    const name = cookieName(CHALLENGE_COOKIE);
+    const where = cookiePath();
+    const value = sealChallenge(challenge, returnPath(path), challengeTenant(config), secret);
+    if (name.length + 1 + value.length + where.length + COOKIE_ATTRIBUTES > COOKIE_LIMIT) {
+        if (!saidTooLarge) {
+            saidTooLarge = true;
+            console.warn("viewer sign-in: the CMS issued a second step challenge too large for a cookie, so that sign-in is refused");
+        }
+        return "unavailable";
+    }
+    (await cookies()).set(name, value, { httpOnly: true, secure: true, sameSite: "lax", path: where, maxAge: CHALLENGE_SECONDS });
+    return "held";
 }
 
 /** Whether this browser holds a challenge for this site, for the sign-in block to draw the code form. Nothing of it is returned. */

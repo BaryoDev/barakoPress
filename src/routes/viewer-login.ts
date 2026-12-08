@@ -4,6 +4,7 @@ import { resolveSite } from "../site.js";
 import { signIn } from "../viewer.js";
 import { sitePath } from "../site-path.js";
 import { sameOrigin } from "./share.js";
+import { isSecondStep, takeSecondStep } from "./viewer-second-step.js";
 
 /*
  * POST: sign a viewer in (barakoPress #7). Body is JSON `{ "username", "password" }`, or a form
@@ -14,8 +15,11 @@ import { sameOrigin } from "./share.js";
  * site that does not opt in has no such route.
  *
  * An account that needs a second step gets `?signin=code` and a challenge cookie, and the block draws
- * the code form (see `routes/viewer-verify.ts`). A JSON caller gets 202 `{ "signedIn": false, "step": "code" }`
- * and the same cookie.
+ * the code form. A JSON caller gets 202 `{ "signedIn": false, "step": "code" }` and the same cookie.
+ * The code is posted to this same route, as `code` (or `cancel`), and `routes/viewer-second-step.ts`
+ * takes it from there: a good code lands on the return path with a session, and any failure comes back
+ * with `?signin=verify` and the code form again, since the challenge is kept for five minutes. A JSON
+ * caller gets 200, 401 or 502.
  */
 
 const MAX_BODY_BYTES = 4096;
@@ -33,21 +37,24 @@ export function withReason(path: string, reason: string): string {
     return `${url.pathname}${url.search}${url.hash}`;
 }
 
-async function readCredentials(request: Request): Promise<{ username: string; password: string; next: string } | null> {
+/** The body as a record, a form or JSON, or null when it is too big or not readable. */
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
     const declared = Number(request.headers.get("content-length") ?? "0");
     if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
     const raw = await request.text();
     if (raw.length > MAX_BODY_BYTES) return null;
     try {
-        const body: { username?: unknown; password?: unknown; next?: unknown } = isForm(request)
-            ? Object.fromEntries(new URLSearchParams(raw))
-            : JSON.parse(raw);
-        if (typeof body?.username !== "string" || typeof body.password !== "string") return null;
-        if (body.username === "" || body.password === "") return null;
-        return { username: body.username, password: body.password, next: sitePath(body.next) };
+        const body: unknown = isForm(request) ? Object.fromEntries(new URLSearchParams(raw)) : JSON.parse(raw);
+        return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
     } catch {
         return null;
     }
+}
+
+function credentialsOf(body: Record<string, unknown> | null): { username: string; password: string; next: string } | null {
+    if (typeof body?.username !== "string" || typeof body.password !== "string") return null;
+    if (body.username === "" || body.password === "") return null;
+    return { username: body.username, password: body.password, next: sitePath(body.next) };
 }
 
 const see = (path: string) => new Response(null, { status: 303, headers: { ...NO_STORE, location: withBase(path) } });
@@ -60,7 +67,15 @@ export function createViewerLoginRoute(base: PressConfig) {
         const hostHeader = config.sites?.hostHeader ?? "host";
         if (!sameOrigin(request, hostHeader)) return reply(403, { error: "cross-site" });
         const form = isForm(request);
-        const credentials = await readCredentials(request);
+        const body = await readBody(request);
+        if (body && isSecondStep(body)) {
+            const step = await takeSecondStep(config, request.headers.get("cookie"), body);
+            if (form) return see(step.outcome === "signedIn" || step.outcome === "cancelled" ? step.path : withReason(step.path, "verify"));
+            if (step.outcome === "signedIn") return reply(200, { signedIn: true });
+            if (step.outcome === "cancelled") return reply(200, { cancelled: true });
+            return step.outcome === "refused" ? reply(401, { error: "invalid" }) : reply(502, { error: "unavailable" });
+        }
+        const credentials = credentialsOf(body);
         if (!credentials) return form ? see(withReason("/", "invalid")) : reply(400, { error: "bad request" });
         const result = await signIn(config, { username: credentials.username, password: credentials.password }, credentials.next);
         if (form) return see(result.ok ? credentials.next : withReason(credentials.next, result.reason));

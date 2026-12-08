@@ -36,7 +36,7 @@ import { withReason } from "./viewer-login.js";
  * the code does not stay in the address bar or in history. It does not check where the request came
  * from: it always comes from another site, through the provider. An account that needs a second step
  * has its challenge held in the challenge cookie and is sent back with `?signin=code`, where the
- * sign-in block draws the code form (see `routes/viewer-verify.ts`).
+ * sign-in block draws the code form (the code goes to the login route, see `routes/viewer-second-step.ts`).
  */
 
 const NO_STORE = { "cache-control": "no-store", "referrer-policy": "no-referrer" } as const;

@@ -23,12 +23,14 @@ let jar: Record<string, string> = {};
 /** Writes of the viewer cookie, and of the challenge cookie. Every write also goes to `real`, Next's own cookie store. */
 let viewerSets: Written[] = [];
 let challengeSets: Written[] = [];
+/** When set, `cookies().get` does not see the challenge cookie, so only the route's own write can clear it. */
+let hideChallenge = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let real: any;
 vi.mock("next/headers", () => ({
     headers: async () => new Headers({ host: "viewer.example" }),
     cookies: async () => ({
-        get: (name: string) => (name in jar ? { name, value: jar[name] } : undefined),
+        get: (name: string) => (name in jar && !(hideChallenge && name.endsWith("press-mfa")) ? { name, value: jar[name] } : undefined),
         set: (name: string, value: string, options: Record<string, unknown>) => {
             if (name.endsWith("press-viewer")) viewerSets.push({ name, value, options });
             if (name.endsWith("press-mfa")) challengeSets.push({ name, value, options });
@@ -67,7 +69,6 @@ const { VIEWER_COOKIE } = await import("./viewer.js");
 const { sealState } = await import("./viewer-social.js");
 const { CHALLENGE_COOKIE, CHALLENGE_SECONDS, openChallenge, sealChallenge } = await import("./viewer-challenge.js");
 const { createViewerLoginRoute } = await import("./routes/viewer-login.js");
-const { createViewerVerifyRoute } = await import("./routes/viewer-verify.js");
 const { createViewerSocialStartRoute, createViewerSocialCallbackRoute } = await import("./routes/viewer-social.js");
 const { createViewerPage } = await import("./screens/page.js");
 const { createBlockRegistry } = await import("./blocks/registry.js");
@@ -88,7 +89,6 @@ let calls: Call[] = [];
 let loginAnswer: () => Response;
 let verifyAnswer: (body: { challengeToken?: string; code?: string }) => Response;
 let pageProps: Record<string, unknown>;
-const spentChallenges = new Set<string>();
 
 const GOOD_VERIFY = () =>
     Response.json({
@@ -128,16 +128,15 @@ beforeEach(() => {
     jar = {};
     viewerSets = [];
     challengeSets = [];
+    hideChallenge = false;
     real = MutableRequestCookiesAdapter.wrap(new RequestCookies(new Headers()));
     calls = [];
     pageProps = { next: "/members" };
-    spentChallenges.clear();
     loginAnswer = MFA_REQUIRED;
-    // Like the CMS: a wrong code, an expired challenge and a challenge it has already finished are all the same 400.
+    // Like the CMS: a wrong code and an expired challenge are the same 400. It does not refuse a challenge it has seen before.
     verifyAnswer = ({ challengeToken, code }) => {
-        if (challengeToken !== CHALLENGE || spentChallenges.has(challengeToken)) return refused("Your sign-in session expired. Enter your password again.");
+        if (challengeToken !== CHALLENGE) return refused("Your sign-in session expired. Enter your password again.");
         if (code !== AUTHENTICATOR_CODE) return refused("Invalid code.");
-        spentChallenges.add(challengeToken);
         return GOOD_VERIFY();
     };
     socialAnswer = () => Response.json({ token: null, refreshToken: null, requiresMfa: true, mfaChallengeToken: CHALLENGE, club: "t" });
@@ -166,7 +165,7 @@ const json = (path: string, body: unknown, headers: Record<string, string> = {})
     });
 const loginForm = () => form("/api/viewer/login", { username: "ana", password: "pw", next: "/members" });
 const verifyForm = (fields: Record<string, string>, cookie?: string, headers: Record<string, string> = {}) =>
-    form("/api/viewer/verify", fields, { ...(cookie ? { cookie } : {}), ...headers });
+    form("/api/viewer/login", fields, { ...(cookie ? { cookie } : {}), ...headers });
 const startRequest = (query: Record<string, string>) =>
     new Request(`http://${HOST}/api/viewer/social?${new URLSearchParams(query)}`, { headers: { host: HOST, "sec-fetch-site": "same-origin" } });
 const callbackRequest = (query: string, cookie: string) =>
@@ -249,14 +248,40 @@ describe("the first step, on the password path", () => {
     });
 
     it.each([["a value with a space", "has a space"], ["no value", undefined], ["a number", 7]])(
-        "holds nothing when the CMS's challenge is %s",
+        "holds nothing, and shows the plain line, when the CMS's challenge is %s",
         async (_name, challenge) => {
             loginAnswer = () => Response.json({ requiresMfa: true, mfaChallengeToken: challenge });
             const res = await createViewerLoginRoute(on)(loginForm());
-            expect(res.headers.get("location")).toBe("/members?signin=mfa");
+            expect(res.headers.get("location")).toBe("/members?signin=unavailable");
             expect(challengeSets).toHaveLength(0);
         },
     );
+
+    it("holds a long challenge, such as one carrying role grants, that a smaller bound would have refused", async () => {
+        const long = `eyJhbGciOiJIUzI1NiJ9.${"a".repeat(2600)}.signature`;
+        loginAnswer = () => Response.json({ requiresMfa: true, mfaChallengeToken: long });
+        const res = await createViewerLoginRoute(on)(loginForm());
+        expect(res.headers.get("location")).toBe("/members?signin=code");
+        expect(openChallenge(jar[cookieName(CHALLENGE_COOKIE)], "t", SECRET)?.challenge).toBe(long);
+        // The whole Set-Cookie value stays under what a browser keeps.
+        const line = cookieNamed(res, CHALLENGE_COOKIE) ?? "";
+        expect(line.length).toBeGreaterThan(3000);
+        expect(line.length).toBeLessThan(4096);
+    });
+
+    it("refuses a challenge too large for a cookie with the plain line, and logs that once without its text", async () => {
+        const huge = `eyJhbGciOiJIUzI1NiJ9.${"b".repeat(3000)}.signature`;
+        loginAnswer = () => Response.json({ requiresMfa: true, mfaChallengeToken: huge });
+        for (let i = 0; i < 2; i++) {
+            const res = await createViewerLoginRoute(on)(loginForm());
+            expect(res.headers.get("location")).toBe("/members?signin=unavailable");
+            expect(await everything(res)).not.toContain(huge);
+        }
+        expect(challengeSets).toHaveLength(0);
+        expect(viewerSets).toHaveLength(0);
+        expect(logged().match(/too large for a cookie/g)).toHaveLength(1);
+        expect(logged()).not.toContain("bbbbbbbbbb");
+    });
 
     it("clears a challenge left from an earlier attempt when a later sign-in succeeds, and writes nothing when there is none", async () => {
         await passwordStep();
@@ -284,7 +309,7 @@ describe("the first step, on the password path", () => {
 describe("the second step, on the password path", () => {
     it("posts the challenge and the code to the CMS with the tenant and no cookie, then lands on the return path with a viewer session", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
         expect(res.status).toBe(303);
         expect(res.headers.get("location")).toBe("/members");
         expect(verifies()).toHaveLength(1);
@@ -303,14 +328,14 @@ describe("the second step, on the password path", () => {
 
     it("clears the challenge cookie when the code was right", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
         expectCleared(cookieNamed(res, CHALLENGE_COOKIE), CHALLENGE_COOKIE);
         expect(jar[cookieName(CHALLENGE_COOKIE)]).toBeUndefined();
     });
 
     it("answers no-store with no referrer, and puts neither the challenge, the token nor the refresh token in the response", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
         expect(res.headers.get("cache-control")).toBe("no-store");
         expect(res.headers.get("referrer-policy")).toBe("no-referrer");
         const out = await everything(res);
@@ -324,7 +349,7 @@ describe("the second step, on the password path", () => {
 
     it("answers a JSON caller 200", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(json("/api/viewer/verify", { code: AUTHENTICATOR_CODE }, { cookie }));
+        const res = await createViewerLoginRoute(on)(json("/api/viewer/login", { code: AUTHENTICATOR_CODE }, { cookie }));
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ signedIn: true });
         expect(viewerSets).toHaveLength(1);
@@ -332,87 +357,93 @@ describe("the second step, on the password path", () => {
 
     it("trims the code at its ends and sends it as typed otherwise", async () => {
         const { cookie } = await passwordStep();
-        await createViewerVerifyRoute(on)(verifyForm({ code: `  ${AUTHENTICATOR_CODE}  `, next: "/members" }, cookie));
+        await createViewerLoginRoute(on)(verifyForm({ code: `  ${AUTHENTICATOR_CODE}  `, next: "/members" }, cookie));
         expect(JSON.parse(verifies()[0].body ?? "").code).toBe(AUTHENTICATOR_CODE);
     });
 
     describe("ends on the sign-in screen with the one generic line and no viewer cookie", () => {
-        const screen = async (res: Response, path = "/members") => {
+        /**
+         * The redirect, the generic line's reason, no viewer cookie, nothing readable in the response. `kept` says whether the
+         * challenge cookie is still the visitor's afterwards, which it is for every refusal the CMS gives, and is not for a
+         * cookie that could not be opened.
+         */
+        const screen = async (res: Response, kept: boolean, path = "/members") => {
             expect(res.status).toBe(303);
             expect(res.headers.get("location")).toBe(`${path}?signin=verify`);
             expect(viewerSets).toHaveLength(0);
             expect(jar[VIEWER_COOKIE]).toBeUndefined();
-            expectCleared(cookieNamed(res, CHALLENGE_COOKIE), CHALLENGE_COOKIE);
+            if (kept) {
+                expect(jar[cookieName(CHALLENGE_COOKIE)]).toBeDefined();
+                // Only the write that made it: nothing cleared it, and nothing wrote it again.
+                expect(challengeSets).toHaveLength(1);
+            } else {
+                expectCleared(cookieNamed(res, CHALLENGE_COOKIE), CHALLENGE_COOKIE);
+            }
             const out = await everything(res);
             expect(out).not.toContain("mfa-challenge-claims");
             expect(out.toLowerCase()).not.toContain("expired");
             expect(out.toLowerCase()).not.toContain("locked");
             expect(out.toLowerCase()).not.toContain("invalid code");
         };
+        const post = (cookie: string, code = AUTHENTICATOR_CODE, config = on) =>
+            createViewerLoginRoute(config)(verifyForm({ code, next: "/members" }, cookie));
 
-        it("for a wrong code", async () => {
+        it("for a wrong code, keeping the challenge", async () => {
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: "000000", next: "/members" }, cookie)));
+            await screen(await post(cookie, "000000"), true);
             expect(verifies()).toHaveLength(1);
         });
 
-        it("for a challenge the CMS says has expired", async () => {
+        it("for a challenge the CMS says has expired, keeping the cookie, which dies by itself", async () => {
             verifyAnswer = () => refused("Your sign-in session expired. Enter your password again.");
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
         });
 
-        it("for a challenge whose cookie has expired, without asking the CMS", async () => {
+        it("for a challenge whose cookie has expired, clearing it and not asking the CMS", async () => {
             const stale = sealChallenge(CHALLENGE, "/members", "t", SECRET, Date.now() - 10 * 60_000);
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, `${cookieName(CHALLENGE_COOKIE)}=${stale}`)));
+            await screen(await post(`${cookieName(CHALLENGE_COOKIE)}=${stale}`), false);
             expect(verifies()).toHaveLength(0);
         });
 
-        it("for no challenge cookie at all, without asking the CMS, going back to where the form said", async () => {
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" })), "/members");
-            expect(verifies()).toHaveLength(0);
+        it("for no challenge cookie at all, without asking the CMS or the CMS's login, going back to where the form said", async () => {
+            const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }));
+            expect(res.status).toBe(303);
+            expect(res.headers.get("location")).toBe("/members?signin=verify");
+            expect(viewerSets).toHaveLength(0);
+            expect(challengeSets).toHaveLength(0);
+            expect(calls.filter((c) => c.path === "/api/auth/login" || c.path === "/api/auth/mfa/verify")).toHaveLength(0);
         });
 
-        it("for a challenge sealed for another tenant, without asking the CMS", async () => {
+        it("for a challenge sealed for another tenant, clearing it and not asking the CMS", async () => {
             const { cookie } = await passwordStep(on);
-            await screen(await createViewerVerifyRoute(other)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie, AUTHENTICATOR_CODE, other), false);
             expect(verifies()).toHaveLength(0);
         });
 
-        it("for a token the CMS issued for another tenant", async () => {
+        it("for a token the CMS issued for another tenant, keeping the challenge", async () => {
             verifyAnswer = () => Response.json({ token: tokenFor(3600, "u"), expiry: new Date(Date.now() + 3_600_000).toISOString() });
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
             expect(verifies()).toHaveLength(1);
         });
 
         it("for a token that names no tenant", async () => {
             verifyAnswer = () => Response.json({ token: jwt({ sub: "u-1" }), expiry: new Date(Date.now() + 3_600_000).toISOString() });
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
-        });
-
-        it("for a challenge that was used already, whether or not the cookie is kept", async () => {
-            const { cookie } = await passwordStep();
-            const first = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
-            expect(first.headers.get("location")).toBe("/members");
-            viewerSets = [];
-            delete jar[VIEWER_COOKIE];
-            // Press cleared its own copy, so a replay with the old header is sealed and unexpired, and the CMS refuses it.
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
-            expect(verifies()).toHaveLength(2);
+            await screen(await post(cookie), true);
         });
 
         it("for a locked account, in the same words", async () => {
             verifyAnswer = () => refused("Account is locked due to multiple failed attempts. Please try again in 15 minute(s).");
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
         });
 
-        it("for the CMS's sign-in limit, and logs only the status", async () => {
+        it("for the CMS's sign-in limit, keeping the challenge, and logs only the status", async () => {
             verifyAnswer = () => new Response("Too many requests. Please try again later.", { status: 429, headers: { "retry-after": "900" } });
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
             expect(logged()).toContain("429");
             expect(logged()).not.toContain("Too many requests");
         });
@@ -420,7 +451,7 @@ describe("the second step, on the password path", () => {
         it("for a CMS with no second step route, and logs only the status", async () => {
             verifyAnswer = () => new Response("", { status: 404 });
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
             expect(logged()).toContain("404");
         });
 
@@ -433,13 +464,13 @@ describe("the second step, on the password path", () => {
         ])("for %s", async (_name, answer) => {
             verifyAnswer = answer;
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
         });
 
         it("for a CMS that cannot be reached", async () => {
             const { cookie } = await passwordStep();
             vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("down"))));
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie)));
+            await screen(await post(cookie), true);
         });
 
         const badCodes: [string, Record<string, string>][] = [
@@ -448,37 +479,86 @@ describe("the second step, on the password path", () => {
             ["a code of spaces", { code: "   " }],
             ["a code that is too long", { code: "1".repeat(65) }],
         ];
-        it.each(badCodes)(
-            "for %s, without asking the CMS",
-            async (_name, fields) => {
-                const { cookie } = await passwordStep();
-                await screen(await createViewerVerifyRoute(on)(verifyForm({ ...fields, next: "/members" }, cookie)));
-                expect(verifies()).toHaveLength(0);
-            },
-        );
-
-        it("for two challenge cookies, which someone else must have written, without asking the CMS", async () => {
+        it.each(badCodes)("for %s, without asking the CMS, keeping the challenge", async (_name, fields) => {
             const { cookie } = await passwordStep();
-            await screen(await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, `${cookie}; ${cookie}`)));
+            // `code` is what makes it a second step, so the no-code case carries an empty one.
+            await screen(await createViewerLoginRoute(on)(verifyForm({ code: "", ...fields, next: "/members" }, cookie)), true);
+            expect(verifies()).toHaveLength(0);
+        });
+
+        it("for two challenge cookies, which someone else must have written, clearing them and not asking the CMS", async () => {
+            const { cookie } = await passwordStep();
+            await screen(await post(`${cookie}; ${cookie}`), false);
             expect(verifies()).toHaveLength(0);
         });
     });
 
+    it("keeps the code form up for three wrong codes in a row, each one a call to the CMS and none a new password sign-in", async () => {
+        const { cookie } = await passwordStep();
+        const logins = () => calls.filter((c) => c.path === "/api/auth/login").length;
+        expect(logins()).toBe(1);
+        for (const attempt of [1, 2, 3]) {
+            const res = await createViewerLoginRoute(on)(verifyForm({ code: `00000${attempt}`, next: "/members" }, cookie));
+            expect(res.headers.get("location")).toBe("/members?signin=verify");
+            expect(verifies()).toHaveLength(attempt);
+            expect(jar[cookieName(CHALLENGE_COOKIE)]).toBeDefined();
+            expect(challengeSets).toHaveLength(1);
+        }
+        expect(logins()).toBe(1);
+        // The form is still the code form, with the one line.
+        pageProps = { next: "/members", error: "verify" };
+        const out = await new Response((await prerender(await createViewerPage(on, createBlockRegistry(on, []))({ params: Promise.resolve({ slug: "home" }), searchParams: Promise.resolve({}) }))).prelude).text();
+        expect(out).toContain("viewer-second-step");
+        expect(out.match(/role="alert"/g)).toHaveLength(1);
+        // And the right code still finishes it.
+        const done = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(done.headers.get("location")).toBe("/members");
+        expect(viewerSets).toHaveLength(1);
+    });
+
+    it("clears the challenge cookie itself on a good code, not only through the session writer", async () => {
+        const { cookie } = await passwordStep();
+        // With the cookie hidden from `cookies().get`, `openSession` finds none to clear, so what clears it is the route's own write.
+        hideChallenge = true;
+        challengeSets = [];
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(res.headers.get("location")).toBe("/members");
+        expect(challengeSets).toHaveLength(1);
+        expect(challengeSets[0].options.maxAge).toBe(0);
+        expectCleared(cookieNamed(res, CHALLENGE_COOKIE), CHALLENGE_COOKIE);
+    });
+
+    it("works on a site with no tenant, which binds the challenge to the empty tenant", async () => {
+        const bare = defineConfig({ site, cmsUrl: CMS, viewerSessions: true });
+        verifyAnswer = () => Response.json({ token: tokenFor(3600, "anything"), expiry: new Date(Date.now() + 3_600_000).toISOString() });
+        const { cookie } = await passwordStep(bare);
+        expect(openChallenge(jar[cookieName(CHALLENGE_COOKIE)], "", SECRET)).toEqual({ challenge: CHALLENGE, path: "/members" });
+        const res = await createViewerLoginRoute(bare)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(res.headers.get("location")).toBe("/members");
+        expect(verifies()[0].headers.get("x-tenant")).toBeNull();
+        expect(viewerSets).toHaveLength(1);
+        // A challenge sealed for a tenant does not open on it, and the other way round.
+        const sealedForT = `${cookieName(CHALLENGE_COOKIE)}=${sealChallenge(CHALLENGE, "/members", "t", SECRET)}`;
+        const refusedRes = await createViewerLoginRoute(bare)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, sealedForT));
+        expect(refusedRes.headers.get("location")).toBe("/members?signin=verify");
+        expect(verifies()).toHaveLength(1);
+    });
+
     it("answers a JSON caller 401 for a refusal and 502 when the CMS did not answer, in the same words either way", async () => {
         const { cookie } = await passwordStep();
-        const refusedRes = await createViewerVerifyRoute(on)(json("/api/viewer/verify", { code: "000000" }, { cookie }));
+        const refusedRes = await createViewerLoginRoute(on)(json("/api/viewer/login", { code: "000000" }, { cookie }));
         expect(refusedRes.status).toBe(401);
         expect(await refusedRes.json()).toEqual({ error: "invalid" });
         verifyAnswer = () => new Response("boom", { status: 500 });
         const { cookie: again } = await passwordStep();
-        const down = await createViewerVerifyRoute(on)(json("/api/viewer/verify", { code: AUTHENTICATOR_CODE }, { cookie: again }));
+        const down = await createViewerLoginRoute(on)(json("/api/viewer/login", { code: AUTHENTICATOR_CODE }, { cookie: again }));
         expect(down.status).toBe(502);
         expect(await down.json()).toEqual({ error: "unavailable" });
     });
 
     it("sends a visitor back with no reason, asking the CMS nothing, when they use a different account", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ cancel: "1", next: "/members" }, cookie));
+        const res = await createViewerLoginRoute(on)(verifyForm({ cancel: "1", next: "/members" }, cookie));
         expect(res.status).toBe(303);
         expect(res.headers.get("location")).toBe("/members");
         expect(verifies()).toHaveLength(0);
@@ -487,15 +567,15 @@ describe("the second step, on the password path", () => {
     });
 
     it("keeps the return path on this site whatever the form says", async () => {
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "//evil.example/x" }));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "//evil.example/x" }));
         expect(res.headers.get("location")).toBe("/?signin=verify");
-        const encoded = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/%2f%2fevil.example" }));
+        const encoded = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/%2f%2fevil.example" }));
         expect(encoded.headers.get("location")).toBe("/?signin=verify");
     });
 
     it("refuses a post from another site and leaves the challenge where it is", async () => {
         const { cookie } = await passwordStep();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie, { "sec-fetch-site": "cross-site" }));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie, { "sec-fetch-site": "cross-site" }));
         expect(res.status).toBe(403);
         expect(await res.json()).toEqual({ error: "cross-site" });
         expect(verifies()).toHaveLength(0);
@@ -505,7 +585,7 @@ describe("the second step, on the password path", () => {
     });
 
     it("answers 404, and touches no cookie, unless the config turns viewer sessions on", async () => {
-        const res = await createViewerVerifyRoute(off)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }));
+        const res = await createViewerLoginRoute(off)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }));
         expect(res.status).toBe(404);
         expect(verifies()).toHaveLength(0);
         expect(challengeSets).toHaveLength(0);
@@ -535,7 +615,7 @@ describe("the second step, on the social path", () => {
 
     it("finishes with the code, and lands on the return path with a viewer session", async () => {
         await callback();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, held()));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, held()));
         expect(res.headers.get("location")).toBe("/members");
         expect(viewerSets).toHaveLength(1);
         expect(JSON.parse(verifies()[0].body ?? "")).toEqual({ challengeToken: CHALLENGE, code: AUTHENTICATOR_CODE });
@@ -550,7 +630,7 @@ describe("the second step, on the social path", () => {
 
     it("ends on the sign-in screen for a wrong code after a provider sign-in", async () => {
         await callback();
-        const res = await createViewerVerifyRoute(on)(verifyForm({ code: "000000", next: "/members" }, held()));
+        const res = await createViewerLoginRoute(on)(verifyForm({ code: "000000", next: "/members" }, held()));
         expect(res.headers.get("location")).toBe("/members?signin=verify");
         expect(viewerSets).toHaveLength(0);
     });
@@ -600,8 +680,8 @@ describe("under a base path", () => {
         expect(res.headers.get("location")).toBe("/kape-ana/members?signin=code");
         expect(challengeSets[0].name).toBe("__Secure-press-mfa");
         expect(challengeSets[0].options).toMatchObject({ path: "/kape-ana", httpOnly: true, secure: true });
-        expect(pathMatches(String(challengeSets[0].options.path), "/kape-ana/api/viewer/verify")).toBe(true);
-        const done = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(pathMatches(String(challengeSets[0].options.path), "/kape-ana/api/viewer/login")).toBe(true);
+        const done = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
         expect(done.headers.get("location")).toBe("/kape-ana/members");
         expectCleared(cookieNamed(done, "__Secure-press-mfa"), "__Secure-press-mfa", "/kape-ana");
     });
@@ -611,10 +691,10 @@ describe("under a base path", () => {
         const { res, cookie } = await passwordStep();
         expect(res.headers.get("location")).toBe("/api/members?signin=code");
         expect(challengeSets[0].options).toMatchObject({ path: "/api" });
-        expect(pathMatches("/api", "/api/api/viewer/verify")).toBe(true);
-        const done = await createViewerVerifyRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(pathMatches("/api", "/api/api/viewer/login")).toBe(true);
+        const done = await createViewerLoginRoute(on)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
         expect(done.headers.get("location")).toBe("/api/members");
-        const failed = await createViewerVerifyRoute(on)(verifyForm({ code: "000000", next: "/members" }, cookie));
+        const failed = await createViewerLoginRoute(on)(verifyForm({ code: "000000", next: "/members" }, cookie));
         expect(failed.headers.get("location")).toBe("/api/members?signin=verify");
     });
 });
@@ -629,7 +709,7 @@ describe("the sign-in block", () => {
         forgetCachedReads();
         const out = await html();
         expect(out).toContain('data-press="viewer-second-step"');
-        expect(out).toContain('action="/api/viewer/verify"');
+        expect(out).toContain('action="/api/viewer/login"');
         expect(out).toContain('name="code"');
         expect(out).toMatch(/autocomplete="one-time-code"/i);
         expect(out).toMatch(/name="next" value="\/members"/);
@@ -669,7 +749,17 @@ describe("the sign-in block", () => {
         expect(out.match(/role="alert"/g)).toHaveLength(1);
     });
 
-    it("draws the password form and the generic line after a failed second step", async () => {
+    it("keeps the code form, with the one generic line, after a failed code while the challenge is held", async () => {
+        await passwordStep();
+        pageProps = { next: "/members", error: "verify" };
+        const out = await html();
+        expect(out).toContain('data-press="viewer-second-step"');
+        expect(out).not.toContain('name="password"');
+        expect(out).toContain("Could not sign in. Try again.");
+        expect(out.match(/role="alert"/g)).toHaveLength(1);
+    });
+
+    it("draws the password form and the generic line after a failed second step once the challenge is gone", async () => {
         pageProps = { next: "/members", error: "verify" };
         const out = await html();
         expect(out).toContain('data-press="viewer-sign-in"');
@@ -699,11 +789,11 @@ describe("the sign-in block", () => {
     it("posts the code form under the base path, including a base path of /api", async () => {
         vi.stubEnv("BASE_PATH", "/kape-ana");
         await passwordStep();
-        expect(await html()).toContain('action="/kape-ana/api/viewer/verify"');
+        expect(await html()).toContain('action="/kape-ana/api/viewer/login"');
         vi.stubEnv("BASE_PATH", "/api");
         jar = {};
         await passwordStep();
-        expect(await html()).toContain('action="/api/api/viewer/verify"');
+        expect(await html()).toContain('action="/api/api/viewer/login"');
     });
 
     it("keeps the return path in the form on this site whatever an editor wrote in next", async () => {

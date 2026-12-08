@@ -184,7 +184,7 @@ export function openState(
 /** The tenant a state cookie is bound to. A site with none is bound to the empty string. */
 export const stateTenant = (config: PressConfig): string => (pinnedTenant(config) ?? "").toLowerCase();
 
-/** `"code"`: the account needs a second step and the challenge is held. `"mfa"`: it does, and this site cannot hold the challenge. */
+/** `"code"`: the account needs a second step and the challenge is held. `"mfa"`: it does, and this site has no secret to hold it with. */
 export type ExchangeResult = { ok: true } | { ok: false; reason: "invalid" | "mfa" | "code" | "unavailable" };
 
 /** The `tenant` claim the CMS puts in a token, lower case, or null when there is none to read. */
@@ -266,7 +266,8 @@ export async function exchangeCode(
     if (club !== wanted) return { ok: false, reason: "invalid" };
     // The club is checked before the challenge is kept, so a challenge for another tenant is never held.
     if (body.requiresMfa === true) {
-        return (await holdChallenge(config, body.mfaChallengeToken, returnTo)) ? { ok: false, reason: "code" } : { ok: false, reason: "mfa" };
+        const held = await holdChallenge(config, body.mfaChallengeToken, returnTo);
+        return { ok: false, reason: held === "held" ? "code" : held === "off" ? "mfa" : "unavailable" };
     }
     const claimed = typeof token === "string" ? tenantClaim(token) : null;
     if (wanted !== "" && claimed !== null && claimed !== wanted) return { ok: false, reason: "invalid" };

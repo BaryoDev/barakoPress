@@ -664,13 +664,9 @@ shows when its tag is next purged or the backstop runs out.
 ### A second sign-in step
 
 An account with a second factor (a code from an authenticator app, or a recovery code) signs in in
-two steps, on the password path and on the provider path alike. Mount one more route. It answers 404
-while `viewerSessions` is off.
-
-```ts
-// app/api/viewer/verify/route.ts
-export const POST = createViewerVerifyRoute(config);
-```
+two steps, on the password path and on the provider path alike. There is nothing more to mount: the
+code goes to the same `POST /api/viewer/login` route as the password, so a site that mounted it
+already has the second step. It answers 404 while `viewerSessions` is off.
 
 What has to be true: the CMS is barakoCMS 4.0 or later, or 5.5.0 for a provider sign-in, the same
 `CMS_URL` rule as above holds, and `PRESS_SECRET` (or `PRESS_PREVIEW_SECRET`) is set, 32 characters or
@@ -687,31 +683,43 @@ The flow, and which cookie goes where:
    encrypted with a key derived from `PRESS_SECRET` for this one purpose, and holds the challenge, the
    return path and the tenant. The challenge is never in a page, a prop, a URL, a response body or a
    log line. The visitor is redirected to the return path with `?signin=code`. A JSON caller of
-   `/api/viewer/login` gets 202 `{ "signedIn": false, "step": "code" }` and the same cookie.
+   `/api/viewer/login` gets 202 `{ "signedIn": false, "step": "code" }` and the same cookie. A challenge
+   that does not fit in a cookie (an account with many external role grants gets a long one) is
+   refused with the plain line, and the log says once that it was too large, without the challenge.
 2. While this browser holds a challenge for the site, the `viewerSignIn` block draws a code form in
    place of the password form and the provider links, with the same look. It posts `code` to
-   `/api/viewer/verify`, under the base path if there is one, so `/api/api/viewer/verify` under
+   `/api/viewer/login`, under the base path if there is one, so `/api/api/viewer/login` under
    `BASE_PATH=/api`. It carries `next` too, only so a visitor whose challenge has gone lands on the
    right page. A second button, "Use a different account", posts `cancel` and ends the attempt without
    asking the CMS.
-3. The route opens the cookie, which must be exactly one cookie, sealed by this server for this
-   tenant and not expired, and posts `{ "challengeToken", "code" }` to `POST /api/auth/mfa/verify`
-   with the tenant. No cookie of the visitor's goes along. Press decides nothing about the code: it
-   trims the ends and refuses one longer than 64 characters, and the CMS does the rest.
+3. A login request with a `code` field is the second step, whatever else it carries. Press opens the
+   cookie, which must be exactly one cookie, sealed by this server for this tenant and not expired, and
+   posts `{ "challengeToken", "code" }` to `POST /api/auth/mfa/verify` with the tenant. No cookie of the
+   visitor's goes along. Press decides nothing about the code: it trims the ends and refuses one longer
+   than 64 characters, and the CMS does the rest.
 4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and only
-   when the token's `tenant` claim is this site's tenant. The challenge names a person and not a
-   tenant, and the CMS answers for the tenant of the request, so Press checks it and does not rely on
-   the CMS to. The response is a redirect to the return path.
-5. Every exit clears the challenge cookie, a good code included. A wrong code, an expired challenge,
-   a challenge for another tenant, one used already, a locked account, the CMS's sign-in limit, a CMS
-   with no second step route and a CMS that did not answer all end the same way: a redirect to the
-   return path with `?signin=verify`, the password form, the line "Could not sign in. Try again.",
-   and no viewer cookie. Nothing in the page says which step failed or why. The visitor starts again
-   from the password. A request that the browser says came from a page on another site is refused with
-   403 and clears nothing.
+   when the token's `tenant` claim is this site's tenant (a token with no claim is refused on a site
+   that has a tenant). The challenge names a person and not a tenant, and the CMS answers for the
+   tenant of the request, so Press checks it and does not rely on the CMS to. The challenge cookie is
+   cleared and the response is a redirect to the return path.
+5. Anything else leaves the visitor on the code form. A wrong code, an expired challenge the CMS
+   refuses, a locked account, the CMS's sign-in limit, a CMS with no second step route, a CMS that did
+   not answer and a token for another tenant all end the same way: a redirect to the return path with
+   `?signin=verify`, the code form again, the one line "Could not sign in. Try again.", and no viewer
+   cookie. Nothing in the page says which step failed or why. The challenge cookie is kept, so the
+   next code is one more call to the CMS, until it expires after five minutes. It is cleared only by a
+   good code, by "Use a different account", and when it cannot be opened (it has expired, was sealed for
+   another tenant, is one of two of that name, or is not a sealed value). A request that the browser
+   says came from a page on another site is refused with 403 and touches nothing.
 
-The CMS limits attempts. A wrong code counts toward the account lockout there (five wrong codes lock
-the account for 15 minutes), and the sign-in limit counts the password step and the code step from
-Press's address together. Press keeps no counter of its own.
+The CMS limits attempts, and Press keeps no counter of its own. A wrong code counts toward the account
+lockout there (five wrong codes lock the account for 15 minutes). The cookie is kept after a wrong code
+because a fresh password sign-in clears that count at the CMS. Core's sign-in limit is the `auth`
+policy, 5 requests per 15 minutes per address, and it counts the address it sees, which for a request
+from Press is Press's. Every viewer of a site shares it, and the password step and each code attempt
+each use one of the five. A site with many viewers raises it on the CMS with
+`RateLimiting:Auth:PermitLimit` (and `RateLimiting:Auth:WindowSeconds`), for example
+`RateLimiting__Auth__PermitLimit=60` in the environment. The CMS logs a warning at startup when it is
+set above its default of 5.
 
 Not built yet: token refresh.

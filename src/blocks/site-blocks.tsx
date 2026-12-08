@@ -164,8 +164,9 @@ function siteLogo(config: PressConfig): BlockDefinition {
  *
  * For an account that needs a second step it draws a code form in place of the password form and the
  * provider links, when this browser holds a challenge for the site. It learns that from the cookie and
- * is handed nothing of the challenge. The code form has the same look, and its one line for a failure
- * is the generic one, since the route does not say what was wrong.
+ * is handed nothing of the challenge. The code form has the same look and posts to the same login route.
+ * Its one line for a failure is the generic one, since the route does not say what was wrong, and a
+ * wrong code leaves the form up, because the challenge is kept for five minutes.
  */
 type SignInProps = { title?: string; next?: string; error?: string; providerError?: string };
 
@@ -215,7 +216,7 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                 return (
                     <form
                         method="post"
-                        action={underBase("/api/viewer/verify")}
+                        action={underBase("/api/viewer/login")}
                         data-press="viewer-second-step"
                         style={{ display: "grid", gap: spaceOf(theme, "md"), maxWidth: "24rem" }}
                     >
