@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DEFAULT_LABELS, type PressConfig } from "../config.js";
 import { siteBaseUrl } from "../base-path.js";
 import { collectionOf, getItem, itemPath, listCollection, listCollectionAsViewer, names, type Item } from "../collections.js";
@@ -176,7 +177,13 @@ export interface BindPageOptions {
     viewerReader?: () => Promise<ViewerReader | null>;
     /** Set only where output is never cached. A record panel draws nothing but its empty text without it. */
     viewerEntryReader?: () => Promise<ViewerEntryReader | null>;
-    /** Set only where output is never cached. Without it a gated block is left out of a `howBuilt` listing. */
+    /**
+     * Set only where output is never cached. Whether the signed-in viewer passes a block's gate.
+     * With it, a block whose gate refuses the viewer is taken out before anything is bound, wherever
+     * it sits, a preset's body included, and a gate's `fallback` takes its place as a block of type
+     * `gateFallback` with no id. Without it nothing is taken out here, and a gated block is left out
+     * of a `howBuilt` listing. Asked once per gate for one call.
+     */
     canSee?: (gate: BlockGate) => Promise<boolean>;
 }
 
@@ -193,7 +200,7 @@ export async function bindBlocks(blocks: ResolvedBlock[], options: BindPageOptio
         viewerReader: options.viewerReader,
         viewerEntryReader: options.viewerEntryReader,
         authored: blocks,
-        canSee: options.canSee,
+        canSee: options.canSee && askedOnce(options.canSee),
     };
     if (options.scopes.count) ctx.count = options.scopes.count;
     const source = new BindingSource(
@@ -201,7 +208,63 @@ export async function bindBlocks(blocks: ResolvedBlock[], options: BindPageOptio
         { locale: options.config.locale, timeZone: options.config.timeZone, currency: options.config.currency, onProblem: options.onProblem },
     );
     ctx.rootSource = source;
-    return unnestLinks(await bindList(blocks, { source }, ctx), ctx);
+    return unnestLinks(await bindList(await withoutRefused(blocks, ctx), { source }, ctx), ctx);
+}
+
+// A preset used in a repeat is expanded once per row, so the same gate is asked about many times.
+function askedOnce(canSee: (gate: BlockGate) => Promise<boolean>): (gate: BlockGate) => Promise<boolean> {
+    const asked = new Map<BlockGate, Promise<boolean>>();
+    return (gate) => {
+        let answer = asked.get(gate);
+        if (!answer) asked.set(gate, (answer = canSee(gate)));
+        return answer;
+    };
+}
+
+/*
+ * A block whose gate refuses this viewer is taken out before anything is bound, so it spends no
+ * budget, takes no filter number, is not found as a source's filter bar and does not count as a
+ * control when a link is checked for one. Its wrapper is never drawn, so nothing names the block or
+ * its type to a viewer who may not see it, and its id names nothing for a post body to place.
+ *
+ * Only where `canSee` is set, which is where the output is per viewer. Where it is shared the
+ * gated blocks are already out of the list, so there is nothing to decide.
+ *
+ * A gate's `fallback` is what the site chose to show in its place. It is drawn as a block of its
+ * own with a fixed type and no id, never the refused block's type or id, and it keeps its place in
+ * the list it was in.
+ */
+const GATE_FALLBACK_BLOCK = "gateFallback";
+
+function draws(node: ReactNode): boolean {
+    return !(node === null || node === undefined || typeof node === "boolean" || node === "");
+}
+
+async function withoutRefused(blocks: ResolvedBlock[], ctx: BindContext): Promise<ResolvedBlock[]> {
+    const canSee = ctx.canSee;
+    if (!canSee) return blocks;
+    const out: ResolvedBlock[] = [];
+    for (const block of blocks) {
+        const gate = block.definition.gate;
+        if (gate && !(await canSee(gate))) {
+            if (draws(gate.fallback)) {
+                const fallback = gate.fallback;
+                out.push({
+                    definition: { type: GATE_FALLBACK_BLOCK, label: "Gate fallback", fields: [], component: () => fallback },
+                    props: {},
+                    slots: {},
+                });
+            }
+            continue;
+        }
+        const slots: Record<string, ResolvedBlock[][]> = {};
+        for (const [name, lists] of Object.entries(block.slots)) {
+            slots[name] = [];
+            for (const list of lists) slots[name].push(await withoutRefused(list, ctx));
+        }
+        out.push({ ...block, slots });
+    }
+    return out;
 }
 
 /*
@@ -1440,7 +1503,7 @@ async function expandPreset(
         source: frame.source.with({ props: () => props }),
         slots,
     };
-    return bindList(block.definition.preset ?? [], inner, ctx);
+    return bindList(await withoutRefused(block.definition.preset ?? [], ctx), inner, ctx);
 }
 
 /* ------------------------------------------------------------------- scopes */

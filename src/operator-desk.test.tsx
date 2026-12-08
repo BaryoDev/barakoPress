@@ -444,6 +444,24 @@ describe("howBuilt and gates", () => {
     });
 });
 
+describe("binding blocks with a gate", () => {
+    const owners = defineBlock({ type: "ownersNote", label: "Owners", fields: [], gate: { roles: ["Owner"] }, component: () => <p>owners</p> });
+    const registry = createBlockRegistry(config, [owners]);
+    const three = () => resolveBlocks([1, 2, 3].map(() => ({ type: "ownersNote", props: {} })), registry, { perViewer: true });
+
+    it("asks once for a gate that three blocks share", async () => {
+        const asked: unknown[] = [];
+        const bound = await bindBlocks(three(), { config, registry, scopes: {}, canSee: async (gate) => (asked.push(gate), true) });
+        expect(bound).toHaveLength(3);
+        expect(asked).toHaveLength(1);
+    });
+
+    it("takes every block out when the gate refuses, and keeps them all when it admits", async () => {
+        expect(await bindBlocks(three(), { config, registry, scopes: {}, canSee: async () => false })).toHaveLength(0);
+        expect(await bindBlocks(three(), { config, registry, scopes: {} })).toHaveLength(3);
+    });
+});
+
 describe("howBuilt on a viewer page with a gated block", () => {
     const owners = defineBlock({ type: "ownersNote", label: "Owners", fields: [], gate: { roles: ["Owner"] }, component: () => <p>owners only</p> });
     // No audiencePaths here, so a viewer of another tenant reaches the page and only the block's gate is tested.

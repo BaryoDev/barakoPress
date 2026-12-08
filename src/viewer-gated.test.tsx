@@ -52,6 +52,7 @@ const { forgetCachedReads, list, pageAtPath, withViewerToken } = await import(".
 const { VIEWER_COOKIE, forgetMintedTokens, signOut } = await import("./viewer.js");
 const { createViewerLoginRoute } = await import("./routes/viewer-login.js");
 const { createPage, createViewerPage } = await import("./screens/page.js");
+const { createCollectionDetail } = await import("./screens/collection.js");
 const { createBlockRegistry } = await import("./blocks/registry.js");
 const { defineBlock } = await import("./blocks/schema.js");
 
@@ -161,6 +162,7 @@ describe("a gated block's server calls", () => {
         const out = await html(viewerPage()(args));
         expect(out).toContain("Members only");
         expect(out).not.toContain("report drawn");
+        expect(out).not.toContain('data-block="report"');
         expect(read("report")).toHaveLength(0);
         expect(calls.some((c) => c.path === "/api/viewer-tokens")).toBe(false);
         expect(calls.every((c) => c.viewerToken === null)).toBe(true);
@@ -189,6 +191,7 @@ describe("a gated block's server calls", () => {
         const out = await html(createViewerPage(on, createBlockRegistry(on, [quiet]))(args));
         expect(out).toContain("Public text");
         expect(out).not.toContain("report drawn");
+        expect(out).not.toContain('data-block="report"');
         expect(read("report")).toHaveLength(0);
     });
 
@@ -242,6 +245,243 @@ describe("a gated block inside a preset", () => {
         expect(out).toContain("report drawn");
         expect(read("report").length).toBeGreaterThan(0);
         expect(read("report").every((c) => c.viewerToken === minted())).toBe(true);
+    });
+});
+
+describe("a gated block the viewer may not see", () => {
+    const quiet = widget("quiet", { roles: ["Member"] });
+    const quietBox = defineBlock<{}, "content">({
+        type: "quietBox",
+        label: "Quiet box",
+        gate: { roles: ["Member"] },
+        fields: [{ name: "content", kind: "slots", label: "Content" }],
+        component: ({ slots }) => <section>{slots.content}</section>,
+    });
+    const plainBand = {
+        type: "plainBand",
+        label: "Plain band",
+        fields: [],
+        blocks: [{ type: "text", props: { value: "Band text" } }],
+    };
+    const shelf = {
+        type: "shelf",
+        label: "Shelf",
+        fields: [{ name: "content", kind: "slots" as const, label: "Content" }],
+        blocks: [{ type: "section", props: { content: [[{ type: "slot", props: { name: "content" } }]] } }],
+    };
+    const quietBand = {
+        type: "quietBand",
+        label: "Quiet band",
+        fields: [],
+        blocks: [
+            { type: "quiet", props: {} },
+            { type: "text", props: { value: "Band text" } },
+        ],
+    };
+    const blank = widget("blank", { roles: ["Member"], fallback: false });
+    const registry = createBlockRegistry(on, [quiet, quietBox, report, blank], { presets: [plainBand, quietBand, shelf] });
+    const text = (value: string) => ({ type: "text", props: { value } });
+    const gatedQuiet = { type: "quiet", props: {} };
+
+    function serve(blocks: unknown[]) {
+        const base = cms();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+                new URL(String(input)).pathname === "/api/public/page/home"
+                    ? Response.json({ id: "p1", slug: "home", data: { Title: "Home", Blocks: blocks } })
+                    : base(input, init),
+            ),
+        );
+    }
+    type Create = (config: typeof on, blocks: typeof registry) => (given: typeof args) => Promise<ReactNode>;
+    const drawn = async (blocks: unknown[], using = registry, create: Create = createViewerPage) => {
+        serve(blocks);
+        return html(create(on, using)(args));
+    };
+
+    it("leaves no wrapper at the top level, and the page is the page without the block", async () => {
+        const without = await drawn([text("One"), text("Two")]);
+        const out = await drawn([text("One"), gatedQuiet, text("Two")]);
+        expect(out).not.toContain('data-block="quiet"');
+        expect(out).toContain('<div data-block="text" style="--bp-list:flex">');
+        expect(out).toBe(without);
+    });
+
+    it("leaves nothing for a signed-in viewer who lacks the role either", async () => {
+        jar[VIEWER_COOKIE] = SESSION;
+        me = { ...ME, roles: [{ id: "r2", name: "Guest" }] };
+        const without = await drawn([text("One"), text("Two")]);
+        const out = await drawn([text("One"), gatedQuiet, text("Two")]);
+        expect(out).not.toContain('data-block="quiet"');
+        expect(out).toBe(without);
+    });
+
+    it("leaves nothing in a slot of a container, and a gated container takes its content with it", async () => {
+        const columns = (...list: unknown[]) => ({ type: "columns", props: { columns: [list] } });
+        const without = await drawn([columns(text("One"), text("Two"))]);
+        const inSlot = await drawn([columns(text("One"), gatedQuiet, text("Two"))]);
+        expect(inSlot).not.toContain('data-block="quiet"');
+        expect(inSlot).toBe(without);
+
+        const boxed = await drawn([columns(text("One"), { type: "quietBox", props: { content: [[text("Hidden inside")]] } }, text("Two"))]);
+        expect(boxed).not.toContain('data-block="quietBox"');
+        expect(boxed).not.toContain("Hidden inside");
+        expect(boxed).toBe(without);
+    });
+
+    it("leaves nothing for a gated block inside a preset", async () => {
+        const without = await drawn([{ type: "plainBand", props: {} }]);
+        const out = await drawn([{ type: "quietBand", props: {} }]);
+        expect(out).not.toContain('data-block="quiet"');
+        expect(out).toContain("Band text");
+        expect(out).toBe(without);
+    });
+
+    it("leaves nothing for a gated block holding bound text", async () => {
+        const without = await drawn([text("One")]);
+        const out = await drawn([{ type: "quietBox", props: { content: [[text("{{page.title}}")]] } }, text("One")]);
+        expect(out).not.toContain('data-block="quietBox"');
+        expect(out).toBe(without);
+    });
+
+    it("leaves nothing when sessions are off, where no viewer can pass", async () => {
+        serve([text("One"), gatedQuiet, text("Two")]);
+        const out = await html(createViewerPage(off, createBlockRegistry(off, [quiet]))(args));
+        expect(out).not.toContain('data-block="quiet"');
+        serve([text("One"), text("Two")]);
+        expect(out).toBe(await html(createViewerPage(off, createBlockRegistry(off, [quiet]))(args)));
+    });
+
+    it("leaves nothing for a gated block in the content a preset use hands to its slot", async () => {
+        const used = (...list: unknown[]) => [{ type: "shelf", props: { content: [list] } }];
+        const without = await drawn(used(text("One"), text("Two")));
+        const out = await drawn(used(text("One"), gatedQuiet, text("Two")));
+        expect(out).not.toContain('data-block="quiet"');
+        expect(out).toBe(without);
+    });
+
+    it("draws a fallback inside a slot in the block's place, under the fixed type", async () => {
+        const out = await drawn([{ type: "columns", props: { columns: [[text("One"), { type: "report", props: {} }, text("Two")]] } }]);
+        expect(out).not.toContain('data-block="report"');
+        expect(out.split('<div data-block="gateFallback" style="--bp-list:flex"><p>Members only</p></div>').length - 1).toBe(1);
+        expect(out.indexOf("One")).toBeLessThan(out.indexOf("Members only"));
+        expect(out.indexOf("Members only")).toBeLessThan(out.indexOf("Two"));
+    });
+
+    it("draws no list at all for a page whose only blocks are refused, and no body either", async () => {
+        const without = await drawn([]);
+        const out = await drawn([gatedQuiet, { type: "quietBox", props: { content: [[text("Hidden inside")]] } }]);
+        expect(out).toBe(without);
+    });
+
+    it("draws a visible container as it draws an empty one when every child is refused", async () => {
+        const columns = (...list: unknown[]) => [{ type: "columns", props: { columns: [list] } }];
+        const out = await drawn(columns(gatedQuiet));
+        expect(out).toContain('data-block="columns"');
+        expect(out).toBe(await drawn(columns()));
+    });
+
+    it("leaves nothing for a fallback that draws nothing", async () => {
+        const without = await drawn([text("One")]);
+        const out = await drawn([text("One"), { type: "blank", props: {} }]);
+        expect(out).not.toContain("gateFallback");
+        expect(out).toBe(without);
+    });
+
+    it("draws the fallback under a fixed type and not the block's own", async () => {
+        const out = await drawn([text("One"), { type: "report", props: {} }]);
+        expect(out).not.toContain('data-block="report"');
+        expect(out).toContain('<div data-block="gateFallback" style="--bp-list:flex"><p>Members only</p></div>');
+        expect(out.split("Members only").length - 1).toBe(1);
+    });
+
+    it("still draws the block and its wrapper for a member who passes the gate", async () => {
+        jar[VIEWER_COOKIE] = SESSION;
+        const out = await drawn([text("One"), gatedQuiet]);
+        expect(out).toContain('<div data-block="quiet" style="--bp-list:flex"><p>quiet drawn</p></div>');
+        expect(out).not.toContain("gateFallback");
+    });
+
+    it("is unchanged on a shared page, which never drew a gated block", async () => {
+        jar[VIEWER_COOKIE] = SESSION;
+        const without = await drawn([text("One"), text("Two")], registry, createPage);
+        const out = await drawn([text("One"), gatedQuiet, { type: "quietBand", props: {} }, text("Two")], registry, createPage);
+        expect(out).not.toContain("quiet drawn");
+        expect(out).not.toContain("gateFallback");
+        expect(out).not.toContain("Band text");
+        expect(out).toBe(without);
+    });
+});
+
+describe("a gated block on an entry's page", () => {
+    const quiet = widget("quiet", { roles: ["Member"] });
+    const pieces = defineConfig({
+        site: { name: "Test", url: "https://test.example" },
+        cmsUrl: CMS,
+        tenant: "t",
+        viewerSessions: true,
+        collections: {
+            pieces: { type: "piece", route: "/pieces", layout: "article", blocksField: "Blocks", fields: { title: "Headline", slug: "Permalink", body: "Story" } },
+        },
+    });
+    const gatedLayout = defineConfig({
+        site: { name: "Test", url: "https://test.example" },
+        cmsUrl: CMS,
+        tenant: "t",
+        viewerSessions: true,
+        collections: {
+            pieces: {
+                type: "piece",
+                route: "/pieces",
+                layout: "article",
+                related: "semantic",
+                detailBlocks: [{ type: "quiet", props: {} }],
+                fields: { title: "Headline", slug: "Permalink", body: "Story" },
+            },
+        },
+    });
+
+    function serve(story: string, blocks: unknown[]) {
+        const base = cms();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+                new URL(String(input)).pathname === "/api/public/piece/piece"
+                    ? (calls.push({ path: "/api/public/piece/piece", viewerToken: null, cache: init?.cache }),
+                      Response.json({ id: "p1", slug: "piece", data: { Headline: "A piece", Permalink: "piece", Story: story, Blocks: blocks } }))
+                    : base(input, init),
+            ),
+        );
+    }
+    const detail = (config: typeof pieces) =>
+        html(createCollectionDetail(config, "pieces", { blocks: createBlockRegistry(config, [quiet]), perViewer: true })({ params: Promise.resolve({ slug: "piece" }) }));
+
+    it("places a gated block at its marker for a member who passes the gate", async () => {
+        jar[VIEWER_COOKIE] = SESSION;
+        serve("Intro paragraph.\n\n{{block:quiet}}\n\nClosing paragraph.", [{ id: "quiet", type: "quiet", props: {} }]);
+        const out = await detail(pieces);
+        const wrapper = '<div data-block="quiet" style="--bp-list:flex"><p>quiet drawn</p></div>';
+        expect(out.split(wrapper).length - 1).toBe(1);
+        expect(out.indexOf("Intro paragraph.")).toBeLessThan(out.indexOf(wrapper));
+        expect(out.indexOf(wrapper)).toBeLessThan(out.indexOf("Closing paragraph."));
+    });
+
+    it("gives a refused viewer a layout with nothing in it, never the entry's own view", async () => {
+        serve("Body text of the piece.", []);
+        const out = await detail(gatedLayout);
+        expect(out).not.toContain("A piece");
+        expect(out).not.toContain("Body text of the piece.");
+        expect(out).not.toContain('data-block="quiet"');
+        expect(calls.filter((c) => c.path.startsWith("/api/public/piece/")).map((c) => c.path)).toEqual(["/api/public/piece/piece"]);
+    });
+
+    it("gives a member the layout", async () => {
+        jar[VIEWER_COOKIE] = SESSION;
+        serve("Body text of the piece.", []);
+        const out = await detail(gatedLayout);
+        expect(out).toContain('<div data-block="quiet" style="--bp-list:flex"><p>quiet drawn</p></div>');
+        expect(out).not.toContain("Body text of the piece.");
     });
 });
 

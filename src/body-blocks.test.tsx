@@ -443,24 +443,57 @@ describe("a gated block on a page drawn per viewer", () => {
         fields: [],
         component: () => <p>Secret content</p>,
     });
-    const registry = createBlockRegistry(config, [vip]);
-    const blocks = [{ id: "vip", type: "vip", props: {} }, block("Alpha block", "alpha")];
-    const drawn = (doc: string) => doc.match(/<div data-block="vip"[^>]*>.*?<\/div>/)?.[0];
+    const vault = defineBlock({
+        type: "vault",
+        label: "Vault",
+        gate: { roles: ["editor"] },
+        fields: [],
+        component: () => <p>Secret content</p>,
+    });
+    const registry = createBlockRegistry(config, [vip, vault]);
+    const viewer = { blocks: registry, perViewer: true };
+    const alpha = block("Alpha block", "alpha");
+    const BARE = "Intro paragraph.\n\nClosing paragraph.";
+    const PLACED = "Intro paragraph.\n\n{{block:vault}}\n\nClosing paragraph.";
 
-    it("draws at its marker what it drew after the view, once, and none of its content", async () => {
-        const after = await page("Intro paragraph.\n\nClosing paragraph.", blocks, { blocks: registry, perViewer: true });
-        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", blocks, { blocks: registry, perViewer: true });
-        expect(drawn(after)).toBeDefined();
-        expect(drawn(placed)).toBe(drawn(after));
-        expect(count(placed, 'data-block="vip"')).toBe(1);
-        expect(count(placed, "Members only")).toBe(1);
+    it("leaves no wrapper at the top level, and the page is the page of an entry that never had it", async () => {
+        const doc = await page(BARE, [{ type: "vault", props: {} }, alpha], viewer);
+        expect(doc).not.toContain('data-block="vault"');
+        expect(doc).not.toContain("Secret content");
+        expect(doc).toContain('data-block="text"');
+        expect(doc).toBe(await page(BARE, [alpha], viewer));
+    });
+
+    it("leaves no wrapper in a slot of a container", async () => {
+        const columns = (...list: unknown[]) => [{ type: "columns", props: { columns: [list] } }];
+        const doc = await page(BARE, columns({ type: "vault", props: {} }, alpha), viewer);
+        expect(doc).not.toContain('data-block="vault"');
+        expect(doc).toContain('data-block="columns"');
+        expect(doc).toBe(await page(BARE, columns(alpha), viewer));
+    });
+
+    it("draws nothing at its marker, the same as a marker that names no block", async () => {
+        const doc = await page(PLACED, [{ id: "vault", type: "vault", props: {} }, alpha], viewer);
+        expect(doc).not.toContain('data-block="vault"');
+        expect(doc).not.toContain("{{block");
+        expect(ascending(doc, "Intro paragraph.", "Closing paragraph.", "Alpha block")).toBe(true);
+        expect(said('1 marker named no block (first: "vault")')).toHaveLength(1);
+        expect(doc).toBe(await page(PLACED, [alpha], viewer));
+        expect(said('1 marker named no block (first: "vault")')).toHaveLength(2);
+    });
+
+    it("draws its fallback after the view under a fixed type, with no id, and not at its marker", async () => {
+        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", [{ id: "vip", type: "vip", props: {} }, alpha], viewer);
+        expect(placed).not.toContain('data-block="vip"');
         expect(placed).not.toContain("Secret content");
-        expect(ascending(placed, "Intro paragraph.", "Members only", "Closing paragraph.", "Alpha block")).toBe(true);
-        expect(warn).not.toHaveBeenCalled();
+        expect(count(placed, 'data-block="gateFallback"')).toBe(1);
+        expect(count(placed, "Members only")).toBe(1);
+        expect(ascending(placed, "Intro paragraph.", "Closing paragraph.", "Members only", "Alpha block")).toBe(true);
+        expect(said('1 marker named no block (first: "vip")')).toHaveLength(1);
     });
 
     it("is left out of a shared page, at its marker too", async () => {
-        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", blocks, { blocks: registry });
+        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", [{ id: "vip", type: "vip", props: {} }, alpha], { blocks: registry });
         expect(placed).not.toContain('data-block="vip"');
         expect(placed).not.toContain("Members only");
         expect(said('"vip"')).toHaveLength(1);
