@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 (2026-12-08)
 
 - The shipped `compose.yml` and `Caddyfile` serve a client's own domain with no edit. A catch-all block gets the certificate on the first visit, after the API's TLS check (`/api/tenants/tls-ask`) answers 200 for a verified domain of an active tenant, and any other name gets no certificate. The client block sends the blog's response headers. `docs/deploying.md` lists the DNS records a domain needs, and a `client-domain` CI job proves two tenants on their own domains over TLS with a real Caddy.
 - `compose.seed.yml` gives the API a seed file (`SEED_FILE`, `./seed.json` by default), for an apex or `www.` client domain that cannot verify through DNS. The `client-domain` check loads its tenants through it.
