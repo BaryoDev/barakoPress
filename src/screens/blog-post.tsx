@@ -30,20 +30,20 @@ import { PostView } from "./post-view.js";
  * the collection's own field map now, so both branches were the same answer and one of them was a
  * mapping kept in two places.
  */
-async function PostPage({ config, item, preview }: ItemViewProps) {
+async function PostPage({ config, item, preview, bodyPieces }: ItemViewProps) {
     const post = postFromItem(config, item);
     // Related reads published content, so it is the same cached call in a preview. A preview that
     // hides the band would not be showing the editor the page they are about to publish.
     const related = await listRelated(config, post);
-    return <PostView config={config} post={post} preview={preview} related={related} />;
+    return <PostView config={config} post={post} preview={preview} related={related} {...(bodyPieces ? { bodyPieces } : {})} />;
 }
 
 export function createBlogPost(base: PressConfig) {
-    return createCollectionDetail(base, POST_COLLECTION, { view: PostPage, related: false });
+    return createCollectionDetail(base, POST_COLLECTION, { view: PostPage, related: false, bodyBlocks: true });
 }
 
 export function createBlogPostPreview(base: PressConfig) {
-    return createCollectionDetail(base, POST_COLLECTION, { view: PostPage, related: false, preview: true });
+    return createCollectionDetail(base, POST_COLLECTION, { view: PostPage, related: false, preview: true, bodyBlocks: true });
 }
 
 export function createPostMetadata(base: PressConfig) {

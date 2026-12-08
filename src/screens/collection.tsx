@@ -25,7 +25,7 @@ import {
     type Item,
 } from "../collections.js";
 import { collectionTree, itemHeadings, treeNeighbours, treeSearchIndex, type CollectionTreeResult } from "../tree.js";
-import { ArticleView, type ArticleRelated } from "./article-view.js";
+import { ArticleView, type ArticleRelated, type BodyPiece } from "./article-view.js";
 import { EditLink, SearchBox, TreeAside, TreePager, TreeRail, TreeShell, treeVariant } from "./tree.js";
 import { CmsError } from "../delivery.js";
 import { listRelatedItems } from "../related.js";
@@ -39,7 +39,8 @@ import { BLOCK_PROSE_CLASS } from "../blocks/built-in.js";
 import { BlockList } from "../blocks/render.js";
 import { itemScope } from "../blocks/bind.js";
 import { createBlockRegistry, registryFor } from "../blocks/registry.js";
-import type { BlockRegistry } from "../blocks/schema.js";
+import type { BlockRegistry, ResolvedBlock } from "../blocks/schema.js";
+import { splitBody } from "../blocks/body.js";
 import { proseCss } from "../theme.js";
 import { MAX_QUERY } from "../blocks/search-attrs.js";
 import { pageBlocks, type SearchParams } from "./page-blocks.js";
@@ -181,6 +182,11 @@ export interface ItemViewProps {
      * stays a component a test can render and a consumer can call with what it already has.
      */
     tree?: CollectionTreeResult;
+    /**
+     * The body, in pieces, when it places blocks of the entry between its paragraphs. A view that draws
+     * the body through `ArticleView` hands it on as `bodyPieces`. Unset when the body names none.
+     */
+    bodyPieces?: BodyPiece[];
 }
 
 /*
@@ -249,12 +255,13 @@ function asBandCard(config: PressConfig, item: Item): ArticleRelated {
     };
 }
 
-function ItemArticle({ config, item, related, preview }: ItemViewProps) {
+function ItemArticle({ config, item, related, preview, bodyPieces }: ItemViewProps) {
     return (
         <ArticleView
             config={config}
             item={item}
             preview={preview}
+            {...(bodyPieces ? { bodyPieces } : {})}
             related={(related?.items ?? []).filter((i) => i.slug).map((i) => asBandCard(config, i))}
         />
     );
@@ -527,8 +534,9 @@ async function indexLead(
 }
 
 /*
- * The blocks an entry carries in the field its collection names as `blocksField`, drawn after the view.
- * A field that is absent or not a list of blocks draws nothing.
+ * The blocks an entry carries in the field its collection names as `blocksField`, resolved. A field
+ * that is absent or not a list of blocks gives none. Read once per page: the entry's body may place
+ * some of them between its paragraphs and the rest follow the view.
  */
 async function entryBlocks(
     config: PressConfig,
@@ -536,15 +544,46 @@ async function entryBlocks(
     item: Item,
     blocks: BlockRegistry | undefined,
     perViewer?: boolean,
-): Promise<ReactNode> {
-    if (!col.blocksField) return null;
-    return drawEntryBlocks(config, item, item.content.data[col.blocksField], blocks, "detail", perViewer);
+): Promise<{ list: ResolvedBlock[]; shared: Set<string> }> {
+    const shared = new Set<string>();
+    if (!col.blocksField) return { list: [], shared };
+    const list = await resolveEntryBlocks(config, item, item.content.data[col.blocksField], blocks, "detail", perViewer, shared);
+    return { list, shared };
 }
 
 /*
  * `item` is the entry, the scope a `repeat` row gets, so `{{item.Name}}` and a whole-value
  * `{{item.Tags}}` read it. The blocksField blocks bind it too.
  */
+async function resolveEntryBlocks(
+    config: PressConfig,
+    item: Item,
+    list: unknown,
+    blocks: BlockRegistry | undefined,
+    scope: string,
+    perViewer = false,
+    sharedIds?: Set<string>,
+): Promise<ResolvedBlock[]> {
+    const page = { id: item.content.id, slug: item.slug, title: item.title, body: "", blocks: list };
+    return pageBlocks(config, page, registryFor(config, blocks ?? createBlockRegistry(config, [], { presets: [] })), {
+        scope,
+        perViewer,
+        item: itemScope(config, item),
+        ...(sharedIds ? { sharedIds } : {}),
+    });
+}
+
+/** Resolved blocks as a list under the view's prose styles, or nothing when there are none. */
+function drawBlocks(config: PressConfig, resolved: ResolvedBlock[]): ReactNode {
+    if (resolved.length === 0) return null;
+    return (
+        <>
+            <style dangerouslySetInnerHTML={{ __html: proseCss(config.theme, BLOCK_PROSE_CLASS) }} />
+            <BlockList blocks={resolved} theme={config.theme} />
+        </>
+    );
+}
+
 async function drawEntryBlocks(
     config: PressConfig,
     item: Item,
@@ -553,19 +592,60 @@ async function drawEntryBlocks(
     scope: string,
     perViewer = false,
 ): Promise<ReactNode> {
-    const page = { id: item.content.id, slug: item.slug, title: item.title, body: "", blocks: list };
-    const resolved = await pageBlocks(config, page, registryFor(config, blocks ?? createBlockRegistry(config, [], { presets: [] })), {
-        scope,
-        perViewer,
-        item: itemScope(config, item),
+    return drawBlocks(config, await resolveEntryBlocks(config, item, list, blocks, scope, perViewer));
+}
+
+/*
+ * What a body that names blocks becomes: its pieces for the view, and the blocks the body did not
+ * place, for after it. The blocks come from the list `entryBlocks` already resolved, so this reads
+ * nothing, and they went through the same viewer rules as the ones drawn after the view. Where the
+ * output is shared, a block the viewer may not see is not in the list, so its marker finds nothing
+ * and is said like any unknown id. Where it is per viewer, a gated block stays in the list and its
+ * gate draws what it draws after the view, its fallback or an empty wrapper, here instead. A body
+ * with no marker line, or none the split took out, is not touched.
+ *
+ * A placed block sits in a wrapper with the theme's `lg` space above and below. The prose styles
+ * give a paragraph a top margin and nothing under it, and zero the first child, so without one the
+ * block would touch the paragraph above and the paragraph below would start flush against it. `lg`
+ * is what separates two blocks of one list.
+ */
+function placeBlocks(
+    config: PressConfig,
+    item: Item,
+    own: ResolvedBlock[],
+    shared: ReadonlySet<string>,
+): { pieces?: BodyPiece[]; rest: ResolvedBlock[] } {
+    if (!item.body.includes("{{block:")) return { rest: own };
+    const named = new Map<string, ResolvedBlock[]>();
+    for (const block of own) {
+        if (block.id === undefined) continue;
+        const group = named.get(block.id);
+        if (group) group.push(block);
+        else named.set(block.id, [block]);
+    }
+    const split = splitBody(item.body, new Set(named.keys()), { shared });
+    if (!split.changed) return { rest: own };
+
+    let styled = false;
+    const pieces: BodyPiece[] = split.pieces.map((piece) => {
+        if ("prose" in piece) return piece;
+        const list = (
+            <div style={{ margin: `${config.theme.space.lg} 0` }}>
+                <BlockList blocks={named.get(piece.block)!} theme={config.theme} />
+            </div>
+        );
+        if (styled) return { node: list };
+        styled = true;
+        return {
+            node: (
+                <>
+                    <style dangerouslySetInnerHTML={{ __html: proseCss(config.theme, BLOCK_PROSE_CLASS) }} />
+                    {list}
+                </>
+            ),
+        };
     });
-    if (resolved.length === 0) return null;
-    return (
-        <>
-            <style dangerouslySetInnerHTML={{ __html: proseCss(config.theme, BLOCK_PROSE_CLASS) }} />
-            <BlockList blocks={resolved} theme={config.theme} />
-        </>
-    );
+    return { pieces, rest: own.filter((block) => block.id === undefined || !split.used.has(block.id)) };
 }
 
 /*
@@ -615,6 +695,20 @@ export interface CollectionDetailOptions {
     blocks?: BlockRegistry;
     /** Render blocks marked `perViewer`. Only true where the output is never cached. */
     perViewer?: boolean;
+    /**
+     * Whether the entry's body may place blocks of the entry's `blocksField` between its paragraphs, on
+     * a line that is exactly `{{block:ID}}`.
+     *
+     * Set it on a `view` of your own only if that view draws `bodyPieces` in place of `item.body`, for
+     * example by passing them to `ArticleView`. A block the body places is left out of the blocks drawn
+     * after the view, so a view that sets this and does not draw the pieces loses the block, and the
+     * marker stays in its prose. The engine cannot tell. Unset, a `view` of your own gets no pieces.
+     *
+     * The built-in view places blocks in a collection whose `layout` is "article", unless this is false.
+     * It ignores `true` on any other layout, because it draws no pieces there and would lose the block.
+     * The blog's post page sets it.
+     */
+    bodyBlocks?: boolean;
     /** Renders the page in place of `ItemView`. It gets no related items unless `related` names them. */
     view?: (props: ItemViewProps) => ReactNode | Promise<ReactNode>;
 }
@@ -676,12 +770,31 @@ export async function renderCollectionDetail(
      */
     const related = layout ? undefined : await relatedFor(config, collection, col, item, options);
     const tree = !layout && col.tree ? await collectionTree(config, collection, { product: item.product }) : undefined;
+    const { list: own, shared } = await entryBlocks(config, col, item, options.blocks, options.perViewer);
+    /*
+     * A collection with no `blocksField` has no blocks to place, so its body is left alone and a marker
+     * line in it stays text. A layout of blocks does not draw the body, so there is nowhere to place one.
+     * The built-in view draws pieces only in the article layout, so `bodyBlocks` cannot turn them on
+     * for a list or a tree drawn as a list, where the block would be taken out of the list and drawn
+     * nowhere. A view of your own gets them only when it says it draws them.
+     */
+    const builtIn = view === ItemView;
+    const wants = builtIn ? col.layout === "article" && options.bodyBlocks !== false : options.bodyBlocks === true;
+    const placed = Boolean(col.blocksField) && !layout && wants ? placeBlocks(config, item, own, shared) : { rest: own };
     return (
         <>
             <StructuredData config={config} content={item.content} />
             {layout ??
-                (await view({ config, item, related, tree, preview: Boolean(previewToken), backHref: options.backHref }))}
-            {await entryBlocks(config, col, item, options.blocks, options.perViewer)}
+                (await view({
+                    config,
+                    item,
+                    related,
+                    tree,
+                    preview: Boolean(previewToken),
+                    backHref: options.backHref,
+                    ...(placed.pieces ? { bodyPieces: placed.pieces } : {}),
+                }))}
+            {drawBlocks(config, placed.rest)}
         </>
     );
 }

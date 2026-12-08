@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import Link from "next/link";
 import { Asset, renderProse } from "../assets.js";
 import type { PressConfig } from "../config.js";
@@ -56,10 +56,22 @@ export interface ArticleRelated {
     summary?: string;
 }
 
+/**
+ * A body in order, for an entry whose body places blocks between its paragraphs: markdown to render
+ * and nodes already drawn. The markdown still goes through the sanitiser and a node never does.
+ */
+export type BodyPiece = { prose: string } | { node: ReactNode };
+
 export interface ArticleViewProps {
     config: PressConfig;
     item: Item;
     preview?: boolean;
+    /**
+     * Drawn in place of `item.body`: each `prose` piece as the body is, each `node` between them. Unset,
+     * the body is drawn whole, as before. The collection screens set it when the entry's body names
+     * blocks of its own.
+     */
+    bodyPieces?: BodyPiece[];
     /*
      * Three slots, and the reason there are exactly three.
      *
@@ -90,6 +102,7 @@ export function ArticleView({
     config,
     item,
     preview = false,
+    bodyPieces,
     headerBackdrop,
     beforeBody,
     afterBody,
@@ -340,10 +353,21 @@ export function ArticleView({
                         />
                     )}
 
-                    <div
-                        className={PROSE_CLASS}
-                        dangerouslySetInnerHTML={{ __html: renderProse(item.body, t) }}
-                    />
+                    {bodyPieces ? (
+                        bodyPieces.map((piece, i) => {
+                            if (!("prose" in piece)) return <Fragment key={i}>{piece.node}</Fragment>;
+                            // A piece that held only link definitions renders to nothing, and leaves no empty box.
+                            const html = renderProse(piece.prose, t);
+                            return html.trim() === "" ? null : (
+                                <div key={i} className={PROSE_CLASS} dangerouslySetInnerHTML={{ __html: html }} />
+                            );
+                        })
+                    ) : (
+                        <div
+                            className={PROSE_CLASS}
+                            dangerouslySetInnerHTML={{ __html: renderProse(item.body, t) }}
+                        />
+                    )}
 
                     {item.url && (
                         <p style={{ margin: "28px 0 0", fontSize: "14px" }}>

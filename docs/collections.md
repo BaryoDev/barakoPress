@@ -41,7 +41,7 @@ merged over the configured collections by key. A build-time site passes `collect
 | `index` | Whether the root catch-all serves an index at the route. On unless `false`; the derived `author` and `category` have it off, so `/authors` stays a 404 unless a route file mounts it. An object is the index's copy, and the index is on. See below |
 | `indexPage` | A site path such as `/site/blog`. The blocks of the page served there are drawn above the list on the index. See below |
 | `defaultAuthor` | The byline name on an entry that names no author, on its card and on its `article` page |
-| `blocksField` | The data field on an entry that holds blocks. They are drawn on its detail page after the view; a field that is missing or not a list of blocks draws nothing |
+| `blocksField` | The data field on an entry that holds blocks. They are drawn on its detail page after the view; a field that is missing or not a list of blocks draws nothing. On an article layout the body can place them, see below |
 | `detailBlocks` | A list of blocks drawn on each entry's detail page in place of the built-in view. `{{item.Field}}` reads the entry, as in a `repeat` row. See below |
 | `pageSize`, `label`, `noun` | Items on the index, its heading, and how a count reads |
 | `colorBy` | A choice field whose option colours the item. See below |
@@ -141,6 +141,61 @@ byline) did not come back, or a collection with no reference at all, is signed w
 
 `blocksField` names a field of block data on the entry, such as `Blocks`. The detail page draws those blocks
 after the entry's own view, so a profile can carry its own composed content. Unset, the page is unchanged. Whoever can edit the entry authors those blocks.
+
+**Blocks between the paragraphs of a body.** On a collection whose `layout` is `"article"` (the blog's posts are
+one) and that sets `blocksField`, the body can place one of the entry's blocks where it belongs. Write the marker
+alone on its own line, with a blank line above and below it, between two paragraphs:
+
+```markdown
+The harbour levy passed on Tuesday.
+
+{{block:levy-chart}}
+
+What it means for ferry fares follows.
+```
+
+The id is the block's own `id`, a key beside its `type` and `props` in the stored list:
+`{ "id": "levy-chart", "type": "richText", "props": { "markdown": "..." } }`. An id is a letter or digit,
+then letters, digits, `_` and `-`, up to 64 characters. A block whose `id` is missing, is not a string or does not
+fit that rule is drawn after the view as before and cannot be placed. If two blocks of the list share an id, the
+first can be placed and the other is drawn after the view; the log says so only when a marker names that id.
+
+A marker is read only on a line of an ordinary paragraph, by the same markdown reader that draws the body. Spaces
+and a tab around it are ignored. Anything else on the line leaves it as text: `See {{block:a}}`,
+`{{block:a}} and more` and two markers on one line are all prose. So is a marker anywhere the renderer does not have
+a paragraph: in a fenced code block (backtick or tilde, closed or not), in indented code, in a list item, in a quote,
+in a table, in an HTML block, or in a heading. A marker there does not end the list, quote or table: `- one`, a
+marker line, `- two` stays one list with the marker shown as text. A marker line in the middle of a paragraph still
+splits it in two, with the block between.
+
+The body is split at the markers and each part is rendered on its own. Link definitions (`[a]: https://...`) are
+carried to every part, so a link written above a marker and defined below it still links. At most 200 definitions
+and 32 KiB of them are carried, the first definition of a name winning, and the log line for the body says how many
+were left out.
+
+A block is drawn once, at the first marker that names it, with the theme's `lg` space above and below. A marker that
+names no block of the entry (a wrong id, a block this reader may not see, an id that is not an id, or a second
+marker for a block already placed) draws nothing, and the line is taken out and the paragraphs either side join.
+The server log gets one line for the body that says how many markers drew nothing, with the first few ids. On a page
+drawn per viewer, a gated block is still in the list: its marker draws what the block draws after the view for
+a reader the gate refuses, its fallback or an empty wrapper, and none of its content. A body holds at most 100
+markers; past that they stay text. A block the body placed is not drawn again after the view. The blocks it did not
+place follow the view in their stored order.
+
+Where it applies. `createBlogPost` and `createBlogPostPreview` place blocks now, so on a collection that sets
+`blocksField`, a post body line that is exactly `{{block:x}}` is no longer shown as text. The built-in view places
+them for any collection whose `layout` is `"article"`, set `bodyBlocks: false` on `createCollectionDetail` to turn
+that off. No marker is read, and the text is left as it was, on a collection with no `blocksField`, on a page whose
+`detailBlocks` drew in place of the view, and on a `view` of your own unless you set `bodyBlocks: true`. The built-in
+view reads markers only on the `"article"` layout, so on a list or tree layout it reads none; a `view` of your own
+with `bodyBlocks: true` places blocks whatever the layout.
+
+**A view that sets `bodyBlocks` must draw `bodyPieces` in place of `item.body`.** It gets them as a prop, and passing
+them to `ArticleView` as `bodyPieces` does it. A block the body places is left out of the blocks drawn after the view,
+so a view that sets `bodyBlocks` and draws `item.body` itself loses the block and shows the marker text. The engine
+cannot tell. The built-in views are safe: they ignore `bodyBlocks: true` where they do not draw pieces.
+
+The console cannot set a block's `id` yet. Until it can, set it through the API or in an import.
 
 `detailBlocks` is a list of blocks stored in the collection's settings. On an entry's page they are drawn instead
 of the built-in view, with `item` bound to the entry, so `{{item.Name}}` is its name and a whole-value

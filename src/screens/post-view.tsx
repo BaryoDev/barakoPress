@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { POST_COLLECTION, type PressConfig } from "../config.js";
 import type { Post } from "../cms.js";
 import type { RelatedPost } from "../related.js";
-import { ArticleView, type ArticleRelated } from "./article-view.js";
+import { ArticleView, type ArticleRelated, type BodyPiece } from "./article-view.js";
 import { itemFromPost } from "./collection.js";
 
 /*
@@ -23,6 +23,8 @@ export interface PostViewProps {
     config: PressConfig;
     post: Post;
     preview?: boolean;
+    /** Drawn in place of the post's body: see `ArticleViewProps.bodyPieces`. */
+    bodyPieces?: BodyPiece[];
     /*
      * Three slots, and the reason there are exactly three.
      *

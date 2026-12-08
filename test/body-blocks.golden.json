@@ -1,0 +1,173 @@
+{
+  "note": "Inputs for the entries these cases render. html was written by the default branch code before the inline block marker existed.",
+  "cases": {
+    "no marker, blocks without ids": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "layout": "article",
+        "blocksField": "Blocks",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "First paragraph.\n\n## A heading\n\nSecond paragraph, with `code`.\n\n```\n{{block:fenced}}\n```\n",
+        "Blocks": [
+          {
+            "type": "text",
+            "props": {
+              "value": "Block one"
+            }
+          },
+          {
+            "type": "richText",
+            "props": {
+              "markdown": "Block **two**"
+            }
+          }
+        ]
+      },
+      "html": "<div style=\"background:#FAFAFC;color:#101223;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif\"><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}.bp-related-card{transition:border-color .2s ease,transform .2s ease}.bp-related-card:hover{border-color:#5A46D6;transform:translateY(-2px)}.bp-related-card:focus-visible{outline:2px solid #5A46D6;outline-offset:2px}@media (prefers-reduced-motion: reduce){.bp-related-card{transition:none}.bp-related-card:hover{transform:none}}</style><header style=\"padding:0 40px;padding-top:64px;padding-bottom:56px;background:#FFFFFF;border-bottom:1px solid #E7E8F1;position:relative;overflow:hidden\"><div style=\"max-width:780px;margin:0 auto;position:relative\"><a href=\"/pieces\" style=\"display:inline-flex;align-items:center;gap:8px;font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#63687D\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M7.2 2.3 1.5 8l5.7 5.7 1.1-1.1L4.7 8.8H14.5V7.2H4.7l3.6-3.8z\"></path></svg>pieces</a><h1 style=\"margin:22px 0 0;font-family:&#x27;Sora&#x27;, ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(34px, 4.6vw, 58px);line-height:1.06;letter-spacing:-.038em;color:#101223;text-wrap:balance\">A piece</h1><div style=\"margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;font-size:14px;color:#63687D\"><span style=\"font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:12.5px;color:#63687D\">1<!-- --> <!-- -->min read</span></div></div></header><article style=\"padding:0 40px;padding-top:48px;padding-bottom:72px\"><div style=\"max-width:780px;margin:0 auto\"><div class=\"bp-prose\"><p>First paragraph.</p>\n<h2 id=\"a-heading\">A heading</h2><p>Second paragraph, with <code>code</code>.</p>\n<pre><code>{{block:fenced}}\n</code></pre>\n</div></div></article></div><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}</style><div style=\"display:var(--bp-list, flex);flex-direction:column;gap:var(--bp-gap, 32px)\"><div data-block=\"text\" style=\"--bp-list:flex\"><p style=\"margin:0;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif;font-size:17px;line-height:1.7;font-weight:400;color:var(--bp-ink-soft, #4A4E66);text-wrap:pretty;overflow-wrap:anywhere\">Block one</p></div><div data-block=\"richText\" style=\"--bp-list:flex\"><div class=\"bp-prose\" style=\"max-width:780px\"><p>Block <strong>two</strong></p>\n</div></div></div>"
+    },
+    "no marker, blocks with ids nobody names": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "layout": "article",
+        "blocksField": "Blocks",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "First paragraph.\n\nSecond paragraph.",
+        "Blocks": [
+          {
+            "id": "one",
+            "type": "text",
+            "props": {
+              "value": "Block one"
+            }
+          },
+          {
+            "id": 7,
+            "type": "richText",
+            "props": {
+              "markdown": "Block **two**"
+            }
+          },
+          {
+            "id": "three",
+            "type": "text",
+            "props": {
+              "value": "Block three"
+            }
+          }
+        ]
+      },
+      "html": "<div style=\"background:#FAFAFC;color:#101223;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif\"><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}.bp-related-card{transition:border-color .2s ease,transform .2s ease}.bp-related-card:hover{border-color:#5A46D6;transform:translateY(-2px)}.bp-related-card:focus-visible{outline:2px solid #5A46D6;outline-offset:2px}@media (prefers-reduced-motion: reduce){.bp-related-card{transition:none}.bp-related-card:hover{transform:none}}</style><header style=\"padding:0 40px;padding-top:64px;padding-bottom:56px;background:#FFFFFF;border-bottom:1px solid #E7E8F1;position:relative;overflow:hidden\"><div style=\"max-width:780px;margin:0 auto;position:relative\"><a href=\"/pieces\" style=\"display:inline-flex;align-items:center;gap:8px;font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#63687D\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M7.2 2.3 1.5 8l5.7 5.7 1.1-1.1L4.7 8.8H14.5V7.2H4.7l3.6-3.8z\"></path></svg>pieces</a><h1 style=\"margin:22px 0 0;font-family:&#x27;Sora&#x27;, ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(34px, 4.6vw, 58px);line-height:1.06;letter-spacing:-.038em;color:#101223;text-wrap:balance\">A piece</h1><div style=\"margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;font-size:14px;color:#63687D\"><span style=\"font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:12.5px;color:#63687D\">1<!-- --> <!-- -->min read</span></div></div></header><article style=\"padding:0 40px;padding-top:48px;padding-bottom:72px\"><div style=\"max-width:780px;margin:0 auto\"><div class=\"bp-prose\"><p>First paragraph.</p>\n<p>Second paragraph.</p>\n</div></div></article></div><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}</style><div style=\"display:var(--bp-list, flex);flex-direction:column;gap:var(--bp-gap, 32px)\"><div data-block=\"text\" style=\"--bp-list:flex\"><p style=\"margin:0;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif;font-size:17px;line-height:1.7;font-weight:400;color:var(--bp-ink-soft, #4A4E66);text-wrap:pretty;overflow-wrap:anywhere\">Block one</p></div><div data-block=\"richText\" style=\"--bp-list:flex\"><div class=\"bp-prose\" style=\"max-width:780px\"><p>Block <strong>two</strong></p>\n</div></div><div data-block=\"text\" style=\"--bp-list:flex\"><p style=\"margin:0;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif;font-size:17px;line-height:1.7;font-weight:400;color:var(--bp-ink-soft, #4A4E66);text-wrap:pretty;overflow-wrap:anywhere\">Block three</p></div></div>"
+    },
+    "marker text, no blocksField": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "layout": "article",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "Before.\n\n{{block:one}}\n\nAfter.",
+        "Blocks": [
+          {
+            "id": "one",
+            "type": "text",
+            "props": {
+              "value": "Block one"
+            }
+          }
+        ]
+      },
+      "html": "<div style=\"background:#FAFAFC;color:#101223;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif\"><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}.bp-related-card{transition:border-color .2s ease,transform .2s ease}.bp-related-card:hover{border-color:#5A46D6;transform:translateY(-2px)}.bp-related-card:focus-visible{outline:2px solid #5A46D6;outline-offset:2px}@media (prefers-reduced-motion: reduce){.bp-related-card{transition:none}.bp-related-card:hover{transform:none}}</style><header style=\"padding:0 40px;padding-top:64px;padding-bottom:56px;background:#FFFFFF;border-bottom:1px solid #E7E8F1;position:relative;overflow:hidden\"><div style=\"max-width:780px;margin:0 auto;position:relative\"><a href=\"/pieces\" style=\"display:inline-flex;align-items:center;gap:8px;font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#63687D\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M7.2 2.3 1.5 8l5.7 5.7 1.1-1.1L4.7 8.8H14.5V7.2H4.7l3.6-3.8z\"></path></svg>pieces</a><h1 style=\"margin:22px 0 0;font-family:&#x27;Sora&#x27;, ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(34px, 4.6vw, 58px);line-height:1.06;letter-spacing:-.038em;color:#101223;text-wrap:balance\">A piece</h1><div style=\"margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;font-size:14px;color:#63687D\"><span style=\"font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:12.5px;color:#63687D\">1<!-- --> <!-- -->min read</span></div></div></header><article style=\"padding:0 40px;padding-top:48px;padding-bottom:72px\"><div style=\"max-width:780px;margin:0 auto\"><div class=\"bp-prose\"><p>Before.</p>\n<p>{{block:one}}</p>\n<p>After.</p>\n</div></div></article></div>"
+    },
+    "marker text, list layout with blocksField": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "blocksField": "Blocks",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "Before.\n\n{{block:one}}\n\nAfter.",
+        "Blocks": [
+          {
+            "id": "one",
+            "type": "text",
+            "props": {
+              "value": "Block one"
+            }
+          }
+        ]
+      },
+      "html": "<div class=\"shell\"><p class=\"meta\"><a href=\"/\">Back</a></p><h1>A piece</h1><div class=\"prose\"><p>Before.</p>\n<p>{{block:one}}</p>\n<p>After.</p>\n</div></div><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}</style><div style=\"display:var(--bp-list, flex);flex-direction:column;gap:var(--bp-gap, 32px)\"><div data-block=\"text\" style=\"--bp-list:flex\"><p style=\"margin:0;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif;font-size:17px;line-height:1.7;font-weight:400;color:var(--bp-ink-soft, #4A4E66);text-wrap:pretty;overflow-wrap:anywhere\">Block one</p></div></div>"
+    },
+    "blocksField set, entry holds no blocks": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "layout": "article",
+        "blocksField": "Blocks",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "Only prose."
+      },
+      "html": "<div style=\"background:#FAFAFC;color:#101223;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif\"><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}.bp-related-card{transition:border-color .2s ease,transform .2s ease}.bp-related-card:hover{border-color:#5A46D6;transform:translateY(-2px)}.bp-related-card:focus-visible{outline:2px solid #5A46D6;outline-offset:2px}@media (prefers-reduced-motion: reduce){.bp-related-card{transition:none}.bp-related-card:hover{transform:none}}</style><header style=\"padding:0 40px;padding-top:64px;padding-bottom:56px;background:#FFFFFF;border-bottom:1px solid #E7E8F1;position:relative;overflow:hidden\"><div style=\"max-width:780px;margin:0 auto;position:relative\"><a href=\"/pieces\" style=\"display:inline-flex;align-items:center;gap:8px;font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#63687D\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M7.2 2.3 1.5 8l5.7 5.7 1.1-1.1L4.7 8.8H14.5V7.2H4.7l3.6-3.8z\"></path></svg>pieces</a><h1 style=\"margin:22px 0 0;font-family:&#x27;Sora&#x27;, ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(34px, 4.6vw, 58px);line-height:1.06;letter-spacing:-.038em;color:#101223;text-wrap:balance\">A piece</h1><div style=\"margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;font-size:14px;color:#63687D\"><span style=\"font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:12.5px;color:#63687D\">1<!-- --> <!-- -->min read</span></div></div></header><article style=\"padding:0 40px;padding-top:48px;padding-bottom:72px\"><div style=\"max-width:780px;margin:0 auto\"><div class=\"bp-prose\"><p>Only prose.</p>\n</div></div></article></div>"
+    },
+    "blocksField set, field is not a list": {
+      "collection": {
+        "type": "piece",
+        "route": "/pieces",
+        "layout": "article",
+        "blocksField": "Blocks",
+        "fields": {
+          "title": "Headline",
+          "slug": "Permalink",
+          "body": "Story"
+        }
+      },
+      "data": {
+        "Headline": "A piece",
+        "Permalink": "piece",
+        "Story": "Only prose.",
+        "Blocks": "not blocks"
+      },
+      "html": "<div style=\"background:#FAFAFC;color:#101223;font-family:&#x27;Manrope&#x27;, ui-sans-serif, system-ui, -apple-system, &#x27;Segoe UI&#x27;, sans-serif\"><style>.bp-prose{font-family:'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;font-size:17.5px;line-height:1.75;color:#2B2E45;text-wrap:pretty}.bp-prose > *:first-child{margin-top:0}.bp-prose p{margin:18px 0 0}.bp-prose h2{margin:56px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(24px,2.8vw,32px);line-height:1.15;letter-spacing:-.03em;color:#101223;text-wrap:balance}.bp-prose h3{margin:38px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:21px;line-height:1.25;letter-spacing:-.025em;color:#101223}.bp-prose h4{margin:30px 0 0;font-family:'Sora', ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:17px;color:#101223}.bp-prose ul,.bp-prose ol{margin:18px 0 0;padding-left:1.4rem}.bp-prose ul{list-style:disc}.bp-prose ol{list-style:decimal}.bp-prose li{margin:.5rem 0}.bp-prose li > ul,.bp-prose li > ol{margin:.4rem 0}.bp-prose a{color:#5A46D6;font-weight:600;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}.bp-prose a:hover{color:#4A38C0}.bp-prose strong{color:#101223;font-weight:700}.bp-prose code{font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:16px;color:#101223;overflow-wrap:anywhere}.bp-prose pre{margin:30px 0 0;padding:18px 16px;border-radius:14px;background:#101223;color:#DED8FB;font-family:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;font-size:13.5px;line-height:1.85;overflow-x:auto;min-width:0}.bp-prose pre code{font-size:inherit;color:inherit}.bp-prose blockquote{margin:24px 0 0;padding:2px 0 2px 18px;border-left:2px solid #DED8FB;color:#4A4E66}.bp-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid #E7E8F1}.bp-prose hr{margin:40px 0 0;border:0;border-top:1px solid #E7E8F1}.bp-prose table{display:block;overflow-x:auto;min-width:0;width:100%;margin:24px 0 0;border-collapse:collapse;font-size:14.5px}.bp-prose th,.bp-prose td{border:1px solid #E7E8F1;padding:.55rem .75rem;text-align:left;vertical-align:top}.bp-prose th{background:#FAFAFC;color:#101223;font-weight:700;white-space:nowrap}.bp-related-card{transition:border-color .2s ease,transform .2s ease}.bp-related-card:hover{border-color:#5A46D6;transform:translateY(-2px)}.bp-related-card:focus-visible{outline:2px solid #5A46D6;outline-offset:2px}@media (prefers-reduced-motion: reduce){.bp-related-card{transition:none}.bp-related-card:hover{transform:none}}</style><header style=\"padding:0 40px;padding-top:64px;padding-bottom:56px;background:#FFFFFF;border-bottom:1px solid #E7E8F1;position:relative;overflow:hidden\"><div style=\"max-width:780px;margin:0 auto;position:relative\"><a href=\"/pieces\" style=\"display:inline-flex;align-items:center;gap:8px;font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#63687D\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M7.2 2.3 1.5 8l5.7 5.7 1.1-1.1L4.7 8.8H14.5V7.2H4.7l3.6-3.8z\"></path></svg>pieces</a><h1 style=\"margin:22px 0 0;font-family:&#x27;Sora&#x27;, ui-sans-serif, system-ui, sans-serif;font-weight:600;font-size:clamp(34px, 4.6vw, 58px);line-height:1.06;letter-spacing:-.038em;color:#101223;text-wrap:balance\">A piece</h1><div style=\"margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;font-size:14px;color:#63687D\"><span style=\"font-family:&#x27;JetBrains Mono&#x27;, ui-monospace, &#x27;SFMono-Regular&#x27;, Menlo, monospace;font-size:12.5px;color:#63687D\">1<!-- --> <!-- -->min read</span></div></div></header><article style=\"padding:0 40px;padding-top:48px;padding-bottom:72px\"><div style=\"max-width:780px;margin:0 auto\"><div class=\"bp-prose\"><p>Only prose.</p>\n</div></div></article></div>"
+    }
+  }
+}

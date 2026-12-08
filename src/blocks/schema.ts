@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isSafeHref } from "../markdown.js";
+import { isBlockId } from "./block-id.js";
 import { isInlineImage } from "../media.js";
 import { COLOR_ALIASES, DEFAULT_THEME, type PressTheme } from "../theme.js";
 import { BINDING_FORMATS, BINDING_SCOPES, hasBinding, readBindings, wholeBinding } from "./bindings.js";
@@ -455,6 +456,13 @@ export interface ResolvedBlock {
     /** Each `slots` field's lists, resolved. The raw lists are not left in `props`. */
     slots: Record<string, ResolvedBlock[][]>;
     /**
+     * The name the stored block carried in its own `id`, when that is a valid block id (`isBlockId`)
+     * and no earlier block of the same list has it. Only a block of the list itself is named, never
+     * one inside a slot. A block that is expanded into several, or bound to none, hands its id to
+     * each block it becomes. A post body places a block by it; nothing else reads it.
+     */
+    id?: string;
+    /**
      * Set by the binder on a row of a `source` that holds a `filterBar`: each bar the row belongs
      * to, with the values this row's field holds under it. A row of a source nested in another's
      * row belongs to both bars. `BlockList` writes them onto the block's wrapper.
@@ -465,6 +473,11 @@ export interface ResolvedBlock {
 export interface ResolveOptions {
     /** Whether blocks marked `perViewer` may render. False wherever the output is shared. */
     perViewer: boolean;
+    /**
+     * Filled with each id that more than one block of the list carries, where the first block keeps it.
+     * Nothing is logged here: a list that repeats an id is only a problem when a post body names it.
+     */
+    sharedIds?: Set<string>;
 }
 
 /*
@@ -482,6 +495,8 @@ interface ResolveBudget {
     remaining: number;
     truncated: boolean;
     said: Set<string>;
+    /** The ids the list's own blocks have taken, so a second block with one is left unnamed. */
+    ids: Set<string>;
 }
 
 function sayOnce(budget: ResolveBudget, message: string): void {
@@ -492,7 +507,7 @@ function sayOnce(budget: ResolveBudget, message: string): void {
 }
 
 export function resolveBlocks(raw: unknown, registry: BlockRegistry, options: ResolveOptions): ResolvedBlock[] {
-    const budget: ResolveBudget = { remaining: MAX_BLOCKS, truncated: false, said: new Set() };
+    const budget: ResolveBudget = { remaining: MAX_BLOCKS, truncated: false, said: new Set(), ids: new Set() };
     const resolved = resolveList(raw, registry, options, 0, budget);
     if (budget.truncated) {
         const stored = Array.isArray(raw) ? raw.length : 0;
@@ -506,6 +521,23 @@ export function resolveBlocks(raw: unknown, registry: BlockRegistry, options: Re
         );
     }
     return resolved;
+}
+
+/*
+ * The id a block of the list itself may be placed by. A stored id that is not a valid block id, or
+ * is not a string, is ignored: the block draws as it always did and cannot be named. The first block
+ * with an id keeps it and a later one with the same id is left unnamed, so a name means one block.
+ * The repeat is handed back through `sharedIds` rather than logged, so a site whose stored blocks
+ * already repeat an id hears nothing until a body names it.
+ */
+function nameFor(stored: unknown, options: ResolveOptions, budget: ResolveBudget): string | undefined {
+    if (!isBlockId(stored)) return undefined;
+    if (budget.ids.has(stored)) {
+        options.sharedIds?.add(stored);
+        return undefined;
+    }
+    budget.ids.add(stored);
+    return stored;
 }
 
 /*
@@ -572,7 +604,8 @@ function resolveList(
             delete props[field.name];
         }
 
-        resolved.push({ definition, props, slots });
+        const id = depth === 0 ? nameFor(item.id, options, budget) : undefined;
+        resolved.push({ definition, props, slots, ...(id !== undefined ? { id } : {}) });
     }
     return resolved;
 }

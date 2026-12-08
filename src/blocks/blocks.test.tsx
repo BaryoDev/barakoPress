@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { defineConfig } from "../config.js";
 import { toPage } from "../cms.js";
+import { bindBlocks } from "./bind.js";
 import { BlockList } from "./render.js";
+import { compilePreset } from "./presets.js";
 import { createBlockRegistry } from "./registry.js";
 import {
     MAX_BLOCKS,
@@ -475,3 +477,97 @@ export const typeChecks = [
         component: ({ props, slots }) => [props.title, slots.body],
     }),
 ];
+
+describe("a block's id", () => {
+    const named = (id: unknown, markdown = "x") => ({ id, ...text(markdown) });
+    const ids = (raw: unknown) => resolveBlocks(raw, registry, { perViewer: false }).map((b) => b.id);
+
+    it("is kept on a block of the list when it is a valid block id", () => {
+        expect(ids([named("intro"), text("none"), named("end-2")])).toEqual(["intro", undefined, "end-2"]);
+    });
+
+    it("is dropped, and the block still drawn, when it is not a string or not a valid id", () => {
+        const raw = [named(7), named(null), named({}), named(["a"]), named(""), named("two words"), named("__proto__"), named("a".repeat(65)), named("\"><script>")];
+        const resolved = resolveBlocks(raw, registry, { perViewer: false });
+        expect(resolved).toHaveLength(raw.length);
+        for (const block of resolved) expect(Object.hasOwn(block, "id")).toBe(false);
+    });
+
+    it("is left off a block with none, so a block without an id resolves as it did", () => {
+        const [block] = resolveBlocks([text("x")], registry, { perViewer: false });
+        expect(Object.hasOwn(block, "id")).toBe(false);
+    });
+
+    it("goes to the first block that has it and the others are drawn unnamed, with nothing logged", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const resolved = resolveBlocks([named("a", "one"), named("a", "two"), named("a", "three")], registry, { perViewer: false });
+            expect(resolved.map((b) => b.id)).toEqual(["a", undefined, undefined]);
+            expect(warn).not.toHaveBeenCalled();
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it("hands back the ids a list repeats, when asked", () => {
+        const sharedIds = new Set<string>();
+        resolveBlocks([named("a"), named("b"), named("a"), named("c")], registry, { perViewer: false, sharedIds });
+        expect([...sharedIds]).toEqual(["a"]);
+    });
+
+    it("is not taken by a block that does not resolve, so a later one can have it", () => {
+        const raw = [{ id: "a", type: "carousel", props: {} }, named("a", "kept")];
+        expect(ids(raw)).toEqual(["a"]);
+    });
+
+    it("is read on the list's own blocks only, not on one inside a slot", () => {
+        const raw = [{ type: "stack", props: { content: [[named("inner")]] } }];
+        const [stack] = resolveBlocks(raw, registry, { perViewer: false });
+        const inner = Object.values(stack.slots).flat(2);
+        expect(inner.length).toBeGreaterThan(0);
+        for (const block of inner) expect(Object.hasOwn(block, "id")).toBe(false);
+    });
+
+    it("stays on every block a bound block becomes, and does not change what is drawn", async () => {
+        const raw = [
+            { id: "pair", type: "showIf", props: { value: "yes", content: [[text("one"), text("two")]] } },
+            { id: "gone", type: "showIf", props: { value: "no", equals: "yes", content: [[text("never")]] } },
+            text("loose"),
+        ];
+        const bound = await bindBlocks(resolveBlocks(raw, registry, { perViewer: false }), { config, registry, scopes: {} });
+        expect(bound.map((b) => b.id)).toEqual(["pair", "pair", undefined]);
+        const plain = await bindBlocks(
+            resolveBlocks(raw.map((block) => Object.fromEntries(Object.entries(block).filter(([key]) => key !== "id"))), registry, { perViewer: false }),
+            { config, registry, scopes: {} },
+        );
+        const draw = (blocks: typeof bound) => renderToStaticMarkup(<BlockList blocks={blocks} theme={config.theme} />);
+        expect(draw(bound)).toBe(draw(plain));
+    });
+});
+
+describe("a block's id through a preset", () => {
+    const config2 = defineConfig({ site: { name: "Test", url: "https://test.example" } });
+    const base = createBlockRegistry(config2);
+    const preset = compilePreset(
+        { type: "pair", label: "Pair", fields: [], blocks: [{ id: "x", type: "richText", props: { markdown: "Inside the preset" } }, { type: "richText", props: { markdown: "Second inside" } }] },
+        base,
+    );
+    const withPreset = createBlockRegistry(config2, [preset]);
+    const ids = async (raw: unknown) =>
+        (await bindBlocks(resolveBlocks(raw, withPreset, { perViewer: false }), { config: config2, registry: withPreset, scopes: {} })).map((b) => b.id);
+
+    it("is not handed to a use of the preset the author left unnamed", async () => {
+        const raw = [{ type: "pair", props: {} }, { id: "x", ...text("Entry block") }];
+        expect(await ids(raw)).toEqual([undefined, undefined, "x"]);
+    });
+
+    it("gives every block a named use expands to the author's id, and not the inner one", async () => {
+        expect(await ids([{ id: "outer", type: "pair", props: {} }])).toEqual(["outer", "outer"]);
+    });
+
+    it("leaves an unnamed use of a preset with no ids as it was", async () => {
+        const plain = createBlockRegistry(config2, [compilePreset({ type: "plain", label: "Plain", fields: [], blocks: [text("One"), text("Two")] }, base)]);
+        const bound = await bindBlocks(resolveBlocks([{ type: "plain", props: {} }], plain, { perViewer: false }), { config: config2, registry: plain, scopes: {} });
+        expect(bound.map((b) => Object.hasOwn(b, "id"))).toEqual([false, false]);
+    });
+});
