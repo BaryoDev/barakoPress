@@ -14,19 +14,23 @@ const DEVICE = "dev1ce0cookie0value0from0the0cms0start0route00";
 const REFRESH = "refresh-token-the-browser-must-never-see";
 const CHALLENGE = "mfa-challenge-token-the-browser-must-never-see";
 const jwt = (claims: Record<string, unknown>) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signaturepart`;
-const tokenFor = (seconds: number) => jwt({ sub: "u-1", exp: Math.floor(Date.now() / 1000) + seconds });
+const tokenFor = (seconds: number, tenant = "t") => jwt({ sub: "u-1", tenant, exp: Math.floor(Date.now() / 1000) + seconds });
 
 type Written = { name: string; value: string; options: Record<string, unknown> };
 let jar: Record<string, string> = {};
+/** Writes of the viewer cookie only. Every write also goes to `real`, which is Next's own cookie store. */
 let sets: Written[] = [];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let real: any;
 vi.mock("next/headers", () => ({
     headers: async () => new Headers({ host: "viewer.example" }),
     cookies: async () => ({
         get: (name: string) => (name in jar ? { name, value: jar[name] } : undefined),
         set: (name: string, value: string, options: Record<string, unknown>) => {
-            sets.push({ name, value, options });
+            if (name.endsWith("press-viewer")) sets.push({ name, value, options });
             if (options.maxAge === 0) delete jar[name];
             else jar[name] = value;
+            real.set(name, value, options);
         },
     }),
 }));
@@ -50,11 +54,14 @@ vi.mock("next/link", () => ({
     ),
 }));
 
+const { MutableRequestCookiesAdapter, appendMutableCookies } = await import("next/dist/server/web/spec-extension/adapters/request-cookies.js");
+const { RequestCookies } = await import("next/dist/compiled/@edge-runtime/cookies/index.js");
+const { cookieName } = await import("./base-path.js");
 const { defineConfig } = await import("./config.js");
-const { forgetCachedReads, cacheTagFor } = await import("./delivery.js");
+const { forgetCachedReads, cacheTagFor, authProviders } = await import("./delivery.js");
 const { VIEWER_COOKIE, signIn, signOut } = await import("./viewer.js");
 const { returnPath } = await import("./site-path.js");
-const { sealState, SOCIAL_COOKIE } = await import("./viewer-social.js");
+const { sealState, openState, exchangeCode, SOCIAL_COOKIE } = await import("./viewer-social.js");
 const { createViewerSocialStartRoute, createViewerSocialCallbackRoute } = await import("./routes/viewer-social.js");
 const { createViewerPage } = await import("./screens/page.js");
 const { createBlockRegistry } = await import("./blocks/registry.js");
@@ -76,7 +83,7 @@ interface Call {
 }
 let calls: Call[] = [];
 let providersAnswer: () => Response | Promise<Response>;
-let exchangeAnswer: (code: string) => Response | Promise<Response>;
+let exchangeAnswer: (code: string, cookie: string | null) => Response | Promise<Response>;
 const spent = new Set<string>();
 
 const PROVIDERS = { facebook: false, google: true, linkedin: true, github: true, oidc: [{ name: "corp", displayName: "Corp" }] };
@@ -89,7 +96,7 @@ function cms() {
         const body = typeof init?.body === "string" ? init.body : null;
         calls.push({ path: url.pathname, search: url.search, method: init?.method ?? "GET", headers: new Headers(init?.headers), body, init });
         if (url.pathname === "/api/auth/providers") return providersAnswer();
-        if (url.pathname === "/api/auth/social/exchange") return exchangeAnswer((JSON.parse(body ?? "{}") as { code: string }).code);
+        if (url.pathname === "/api/auth/social/exchange") return exchangeAnswer((JSON.parse(body ?? "{}") as { code: string }).code, new Headers(init?.headers).get("cookie"));
         if (url.pathname === "/api/auth/login") return Response.json({ token: tokenFor(3600), expiry: new Date(Date.now() + 3_600_000).toISOString() });
         if (url.pathname === "/api/public/page/home") {
             return Response.json({
@@ -112,12 +119,13 @@ beforeEach(() => {
     forgetCachedReads();
     jar = {};
     sets = [];
+    real = MutableRequestCookiesAdapter.wrap(new RequestCookies(new Headers()));
     calls = [];
     spent.clear();
     providersAnswer = () => Response.json(PROVIDERS);
     // Like the CMS: a code works once, and only with the device cookie it was made for.
-    exchangeAnswer = (code) => {
-        if (code !== CODE || spent.has(code)) return Response.json({ statusCode: 400, message: "The sign-in code is not valid. Please sign in again." }, { status: 400 });
+    exchangeAnswer = (code, cookie) => {
+        if (code !== CODE || spent.has(code) || cookie !== `social_device=${DEVICE}`) return Response.json({ statusCode: 400, message: "The sign-in code is not valid. Please sign in again." }, { status: 400 });
         spent.add(code);
         return GOOD();
     };
@@ -139,9 +147,27 @@ const startRequest = (query: Record<string, string>, headers: Record<string, str
 const callbackRequest = (query: string, cookie?: string) =>
     new Request(`http://${HOST}/auth/social${query}`, { headers: { host: HOST, "sec-fetch-site": "cross-site", ...(cookie ? { cookie } : {}) } });
 
-const setCookies = (res: Response) => res.headers.getSetCookie();
+/** The Set-Cookie lines a browser gets: the response's own, after Next merges in what `cookies().set` wrote. */
+const setCookies = (res: Response) => {
+    const merged = new Headers(res.headers);
+    appendMutableCookies(merged, real);
+    return merged.getSetCookie();
+};
 const cookieNamed = (res: Response, name: string) => setCookies(res).find((c) => c.startsWith(`${name}=`));
-const stateValue = (res: Response) => cookieNamed(res, SOCIAL_COOKIE)?.split(";")[0].slice(SOCIAL_COOKIE.length + 1) ?? "";
+const stateValue = (res: Response) => cookieNamed(res, cookieName(SOCIAL_COOKIE))?.split(";")[0].slice(cookieName(SOCIAL_COOKIE).length + 1) ?? "";
+/** A cookie a browser deletes: empty, with the Max-Age and the past Expires that survive Next's merge. */
+const expectCleared = (line: string | undefined, name: string, path = "/") => {
+    expect(line).toBeDefined();
+    expect(line).toContain(`${name}=;`);
+    expect(line).toContain(`Path=${path}`);
+    expect(line).toContain("Max-Age=0");
+    expect(line).toContain("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+    expect(line).toContain("HttpOnly");
+    expect(line).toContain("Secure");
+};
+/** RFC 6265 path-match: whether a browser sends a cookie of path `cookiePath` to `urlPath`. */
+const pathMatches = (cookiePath: string, urlPath: string) =>
+    urlPath === cookiePath || (urlPath.startsWith(cookiePath) && (cookiePath.endsWith("/") || urlPath[cookiePath.length] === "/"));
 
 /** Starts a sign-in as a browser would, and returns the state cookie the route set. */
 async function begin(next = "/members", provider = "google", config = on) {
@@ -150,7 +176,10 @@ async function begin(next = "/members", provider = "google", config = on) {
 }
 
 const cookieHeader = (state: string, device: string | null = DEVICE) =>
-    [`${SOCIAL_COOKIE}=${state}`, device === null ? "" : `social_device=${device}`, `${VIEWER_COOKIE}=old-session`, "theme=dark"].filter(Boolean).join("; ");
+    [`${cookieName(SOCIAL_COOKIE)}=${state}`, device === null ? "" : `social_device=${device}`, `${VIEWER_COOKIE}=old-session`, "theme=dark"].filter(Boolean).join("; ");
+
+/** A Cookie header built from raw pairs, in the order given. */
+const rawCookies = (...pairs: string[]) => pairs.join("; ");
 
 /** A whole good sign-in: start, then the callback with the cookies the browser would hold. */
 async function signedIn(next = "/members", config = on) {
@@ -278,10 +307,10 @@ describe("the callback with a good code", () => {
         expect(res.headers.get("referrer-policy")).toBe("no-referrer");
     });
 
-    it("clears the state cookie and the device cookie", async () => {
+    it("clears the state cookie and the device cookie, with the Max-Age and Expires still on them after Next merges the viewer cookie in", async () => {
         const res = await signedIn();
-        expect(cookieNamed(res, SOCIAL_COOKIE)).toBe("__Host-press-social=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
-        expect(cookieNamed(res, "social_device")).toBe("social_device=; Path=/; Max-Age=0; HttpOnly; Secure");
+        expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
+        expectCleared(cookieNamed(res, "social_device"), "social_device");
     });
 
     it("puts the token in no header and no body of the response", async () => {
@@ -303,6 +332,8 @@ describe("the callback with a good code", () => {
         expect(JSON.parse(call.body ?? "")).toEqual({ code: CODE });
         expect(call.headers.get("cookie")).toBe(`social_device=${DEVICE}`);
         expect(call.headers.get("x-tenant")).toBe("t");
+        // No address header is named in this config, so none is sent.
+        expect(call.headers.get("x-barako-visitor-ip")).toBeNull();
         expect(call.init?.signal).toBeInstanceOf(AbortSignal);
         expect(call.init?.redirect).toBe("manual");
     });
@@ -334,7 +365,8 @@ describe("the callback with a good code", () => {
     it("works through a base path, where the cookies are __Secure- and scoped to it", async () => {
         vi.stubEnv("BASE_PATH", "/kape-ana");
         const { res, state } = await begin("/members");
-        expect(res.headers.get("location")).toBe("/api/auth/google/start?club=t");
+        expect(state).not.toBe("");
+        expect(res.headers.get("location")).toBe("/kape-ana/api/auth/google/start?club=t");
         expect(setCookies(res)[0]).toMatch(/^__Secure-press-social=[\w-]+\.[\w-]{43}; Path=\/kape-ana; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/);
         const done = await createViewerSocialCallbackRoute(on)(
             callbackRequest(`?code=${CODE}`, [`__Secure-press-social=${state}`, `social_device=${DEVICE}`].join("; ")),
@@ -342,6 +374,33 @@ describe("the callback with a good code", () => {
         expect(done.headers.get("location")).toBe("/kape-ana/members");
         expect(sets[0].name).toBe("__Secure-press-viewer");
         expect(sets[0].options.path).toBe("/kape-ana");
+        expectCleared(cookieNamed(done, "__Secure-press-social"), "__Secure-press-social", "/kape-ana");
+        expectCleared(cookieNamed(done, "social_device"), "social_device");
+    });
+
+    // The one layout that works under a base path: `App:BaseUrl` is `https://host/kape-ana`, so the CMS sends the
+    // provider back to `/kape-ana/api/auth/<provider>/callback` and the sign-in on to `/kape-ana/auth/social`, and the
+    // proxy hands `/kape-ana/api/auth/` to the CMS with the prefix taken off. Each cookie has to reach each hop.
+    it("sends every cookie to every hop of the layout where App:BaseUrl carries the base path", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        const { res } = await begin("/members");
+        const pathOf = (line: string | undefined) => /Path=([^;]+)/.exec(line ?? "")?.[1] ?? "";
+        const stateCookiePath = pathOf(cookieNamed(res, "__Secure-press-social"));
+        const CMS_COOKIE_PATH = "/"; // gg_state, gg_club and social_device: ExternalAuthSupport.ShortCookie
+        const start = new URL(res.headers.get("location") ?? "", "https://host").pathname;
+        expect(start).toBe("/kape-ana/api/auth/google/start");
+        const providerCallback = "/kape-ana/api/auth/google/callback";
+        const siteCallback = "/kape-ana/auth/social";
+        for (const hop of [providerCallback, siteCallback]) expect(pathMatches(CMS_COOKIE_PATH, hop)).toBe(true);
+        expect(pathMatches(stateCookiePath, siteCallback)).toBe(true);
+        // With App:BaseUrl at the host root, the CMS would send the browser to /auth/social, which the state cookie never reaches.
+        expect(pathMatches(stateCookiePath, "/auth/social")).toBe(false);
+    });
+
+    it("scopes nothing to a path at the root of a host", async () => {
+        const { res } = await begin("/members");
+        expect(res.headers.get("location")).toBe("/api/auth/google/start?club=t");
+        expect(pathMatches(/Path=([^;]+)/.exec(cookieNamed(res, SOCIAL_COOKIE) ?? "")?.[1] ?? "", "/auth/social")).toBe(true);
     });
 });
 
@@ -375,7 +434,8 @@ describe("the callback without a good sign-in", () => {
         expect(res.headers.get("location")).toBe(`${path}?signin=${reason}`);
         expect(sets).toHaveLength(0);
         expect(jar[VIEWER_COOKIE]).toBeUndefined();
-        expect(cookieNamed(res, SOCIAL_COOKIE)).toContain("Max-Age=0");
+        expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
+        expectCleared(cookieNamed(res, "social_device"), "social_device");
     };
 
     it.each([["a bad code", "x".repeat(43)], ["a code the CMS has no record of", "unknown0code0".padEnd(43, "0")]])(
@@ -412,9 +472,15 @@ describe("the callback without a good sign-in", () => {
         expect(exchanges()).toHaveLength(0);
     });
 
-    it("does not ask the CMS without a state cookie from this site", async () => {
-        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, `social_device=${DEVICE}`));
-        screen(res, "/");
+    it("does not ask the CMS, or touch a cookie, without a state cookie from this site", async () => {
+        for (const query of [`?code=${CODE}`, "", "?code=x"]) {
+            const res = await createViewerSocialCallbackRoute(on)(callbackRequest(query, `social_device=${DEVICE}; theme=dark`));
+            expect(res.status).toBe(303);
+            expect(res.headers.get("location")).toMatch(/^\/\?signin=social#?$/);
+            expect(res.headers.getSetCookie()).toEqual([]);
+        }
+        expect(real[Symbol.for("next.mutated.cookies")]).toEqual([]);
+        expect(sets).toHaveLength(0);
         expect(exchanges()).toHaveLength(0);
     });
 
@@ -479,7 +545,7 @@ describe("the callback without a good sign-in", () => {
     });
 
     it("shows the sign-in screen when the answer is not usable", async () => {
-        for (const answer of [() => new Response("not json"), () => Response.json({}), () => Response.json({ token: "has a space" }), () => Response.json({ token: tokenFor(-60) })]) {
+        for (const answer of [() => new Response("not json"), () => Response.json({ club: "t" }), () => Response.json({ token: "has a space", club: "t" }), () => Response.json({ token: tokenFor(-60), club: "t" })]) {
             sets = [];
             exchangeAnswer = answer;
             const { state } = await begin();
@@ -518,6 +584,148 @@ describe("the callback without a good sign-in", () => {
         expect(calls).toHaveLength(0);
         expect(sets).toHaveLength(0);
         expect(setCookies(res)).toEqual([]);
+    });
+});
+
+describe("cookies that someone else wrote for this host", () => {
+    const attacker = "atk3r0device0cookie0from0a0sibling0host000000";
+    const refusedBefore = async (header: string) => {
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, header));
+        expect(res.status).toBe(303);
+        expect(res.headers.get("location")).toBe("/members?signin=social");
+        expect(sets).toHaveLength(0);
+        expect(jar[VIEWER_COOKIE]).toBeUndefined();
+        expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
+        expectCleared(cookieNamed(res, "social_device"), "social_device");
+        expect(exchanges()).toHaveLength(0);
+    };
+
+    it("refuses two device cookies, whichever the browser sent first", async () => {
+        const { state } = await begin();
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${state}`, `social_device=${attacker}`, `social_device=${DEVICE}`));
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${state}`, `social_device=${DEVICE}`, `social_device=${attacker}`));
+        await refusedBefore(rawCookies(`social_device=${attacker}`, `${SOCIAL_COOKIE}=${state}`, `social_device=${DEVICE}`));
+    });
+
+    it("refuses two state cookies, whichever the browser sent first", async () => {
+        const { state } = await begin();
+        const other = sealState("/elsewhere", "t", SECRET);
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${other}`, `${SOCIAL_COOKIE}=${state}`, `social_device=${DEVICE}`));
+        await refusedBefore(rawCookies(`${SOCIAL_COOKIE}=${state}`, `${SOCIAL_COOKIE}=${other}`, `social_device=${DEVICE}`));
+    });
+
+    it("forwards the one device cookie it holds, and the CMS decides if it fits the code", async () => {
+        const { state } = await begin();
+        const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, rawCookies(`${SOCIAL_COOKIE}=${state}`, `social_device=${attacker}`)));
+        expect(exchanges()[0].headers.get("cookie")).toBe(`social_device=${attacker}`);
+        expect(res.headers.get("location")).toBe("/members?signin=social");
+        expect(sets).toHaveLength(0);
+    });
+});
+
+describe("a token for another tenant", () => {
+    const tokenOf = (tenant?: string, club = "t") => ({
+        token: tenant === undefined ? jwt({ sub: "u-1", exp: Math.floor(Date.now() / 1000) + 3600 }) : tokenFor(3600, tenant),
+        refreshToken: REFRESH,
+        requiresMfa: false,
+        club,
+    });
+    const attempt = async (answer: Record<string, unknown>) => {
+        spent.clear();
+        exchangeAnswer = () => Response.json(answer);
+        sets = [];
+        return signedIn();
+    };
+
+    it("is not made this site's session when the answer names another club", async () => {
+        for (const club of ["b", "", "t2"]) {
+            const res = await attempt(tokenOf("t", club));
+            expect(res.headers.get("location")).toBe("/members?signin=social");
+            expect(sets).toHaveLength(0);
+        }
+        expect(jar[VIEWER_COOKIE]).toBeUndefined();
+    });
+
+    it("is not made this site's session when its own tenant claim differs", async () => {
+        const res = await attempt(tokenOf("b", "t"));
+        expect(res.headers.get("location")).toBe("/members?signin=social");
+        expect(sets).toHaveLength(0);
+        expect(jar[VIEWER_COOKIE]).toBeUndefined();
+    });
+
+    it("is the session when the club and the claim agree, whatever the case, and when the token has no claim", async () => {
+        for (const answer of [tokenOf("t", "t"), tokenOf("T", "T"), tokenOf(undefined, "t")]) {
+            sets = [];
+            jar = {};
+            const res = await attempt(answer);
+            expect(res.headers.get("location")).toBe("/members");
+            expect(sets).toHaveLength(1);
+        }
+    });
+
+    it("needs the club to be empty on a site with no tenant of its own", async () => {
+        const none = defineConfig({ site, cmsUrl: CMS, viewerSessions: true });
+        exchangeAnswer = () => Response.json({ ...tokenOf("default", ""), club: "b" });
+        const refused = await signedIn("/members", none);
+        expect(refused.headers.get("location")).toBe("/members?signin=social");
+        spent.clear();
+        exchangeAnswer = () => Response.json({ ...tokenOf("default", ""), club: "" });
+        const allowed = await signedIn("/members", none);
+        expect(allowed.headers.get("location")).toBe("/members");
+    });
+});
+
+describe("who is asking", () => {
+    it("sends one visitor address to the CMS, as the share redeem does, and nothing that is not one", async () => {
+        for (const [given, sent] of [["203.0.113.9", "203.0.113.9"], ["2001:db8::1", "2001:db8::1"], ["203.0.113.9, 10.0.0.1", null], ["evil", null], ["", null], [undefined, null]] as const) {
+            calls = [];
+            spent.clear();
+            await exchangeCode(on, CODE, DEVICE, given);
+            expect(exchanges()[0].headers.get("x-barako-visitor-ip")).toBe(sent);
+        }
+    });
+});
+
+describe("the signature on the state cookie", () => {
+    it("is one spelling: the encoded text is compared, not what it decodes to", () => {
+        const value = sealState("/members", "t", SECRET);
+        const [payload, signature] = value.split(".");
+        expect(openState(value, "t", SECRET)).toEqual({ path: "/members" });
+        // The last character of a 43 character signature holds four bits of it and two spare ones, so four
+        // spellings decode to the same bytes.
+        const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        const base = alphabet.indexOf(signature[42]) & ~3;
+        const spellings = [0, 1, 2, 3].map((k) => alphabet[base + k]).filter((c) => c !== signature[42]);
+        expect(spellings).toHaveLength(3);
+        for (const c of spellings) {
+            const other = `${payload}.${signature.slice(0, 42)}${c}`;
+            expect(Buffer.from(other.split(".")[1], "base64url").equals(Buffer.from(signature, "base64url"))).toBe(true);
+            expect(openState(other, "t", SECRET)).toBeNull();
+        }
+    });
+});
+
+describe("the provider list across tenants", () => {
+    const sites = defineConfig({ cmsUrl: CMS, sites: {} });
+    const a = { ...sites, tenant: "a" };
+    const b = { ...sites, tenant: "b" };
+
+    it("never serves one tenant's list for another: the request, the key and the tag are the tenant's", async () => {
+        providersAnswer = () => Response.json({ google: true, github: false, facebook: false });
+        expect(await authProviders(a)).toMatchObject({ google: true });
+        // The CMS now fails for everyone. A kept answer is served to the tenant that earned it and to nobody else.
+        providersAnswer = () => new Response("", { status: 500 });
+        expect(await authProviders(a)).toMatchObject({ google: true });
+        await expect(authProviders(b)).rejects.toThrow();
+        const reads = providerReads().map((c) => `${c.search}|${c.headers.get("x-tenant")}`);
+        expect(reads).toContain("?club=a|a");
+        expect(reads).toContain("?club=b|b");
+        expect(reads.every((r) => r === "?club=a|a" || r === "?club=b|b")).toBe(true);
+        const tagsOf = (club: string) => (providerReads().find((c) => c.search === `?club=${club}`)?.init as { next?: { tags?: string[] } }).next?.tags;
+        expect(tagsOf("a")).toContain(cacheTagFor(a));
+        expect(tagsOf("a")).not.toContain(cacheTagFor(b));
+        expect(tagsOf("b")).toContain(cacheTagFor(b));
+        expect(cacheTagFor(a)).not.toBe(cacheTagFor(b));
     });
 });
 

@@ -3,11 +3,11 @@ import { pinnedTenant, type PressConfig } from "../config.js";
 import { returnPath } from "../site-path.js";
 import { resolveSite } from "../site.js";
 import {
-    DEVICE_COOKIE,
     SOCIAL_COOKIE,
     SOCIAL_COOKIE_SECONDS,
     SOCIAL_PROVIDERS,
-    cookieValue,
+    clearSocialCookies,
+    cookieValues,
     deviceCookie,
     exchangeCode,
     isCode,
@@ -18,7 +18,7 @@ import {
     startPath,
     stateTenant,
 } from "../viewer-social.js";
-import { cookieHeader, sameOrigin } from "./share.js";
+import { cookieHeader, sameOrigin, visitorIp } from "./share.js";
 import { withReason } from "./viewer-login.js";
 
 /*
@@ -84,29 +84,35 @@ export function createViewerSocialStartRoute(base: PressConfig) {
         const provider = SOCIAL_PROVIDERS.find((p) => p.key === query.get("provider"))?.key;
         if (!provider || !(await socialProviders(config)).includes(provider)) return back(withReason(next, "social"));
 
-        // The CMS start route is on this host (see `startPath`), so the location is not given the base path.
+        // The location is the CMS start route on this host, under the site's own base path (see `startPath`).
         return see(startPath(provider, pinnedTenant(config)), [
             cookieHeader(SOCIAL_COOKIE, sealState(next, stateTenant(config), secret), SOCIAL_COOKIE_SECONDS),
         ]);
     };
 }
 
-/** Clears both cookies the sign-in used, whatever came of it. The CMS's own removal is Path=/, HttpOnly, Secure. */
-const spent = () => [cookieHeader(SOCIAL_COOKIE, "", 0), `${DEVICE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure`];
-
 export function createViewerSocialCallbackRoute(base: PressConfig) {
     return async function GET(request: Request): Promise<Response> {
         if (base.viewerSessions !== true) return notFound();
+        const header = request.headers.get("cookie");
+        const states = cookieValues(header, cookieName(SOCIAL_COOKIE));
+        // Cookies are touched only when this site set one to clear. A cross-site navigation with none gets no Set-Cookie.
+        const finish = async (path: string, reason: string, fragment = ""): Promise<Response> => {
+            if (states.length > 0) await clearSocialCookies();
+            return back(withReason(path, reason), [], fragment);
+        };
+
         let config: PressConfig | null;
         try {
             config = await resolveSite(base, request.headers);
         } catch {
-            return back(withReason("/", "social"), spent());
+            return finish("/", "social");
         }
         if (!config) return notFound();
 
-        const header = request.headers.get("cookie");
-        const state = openState(cookieValue(header, cookieName(SOCIAL_COOKIE)), stateTenant(config), socialSecret());
+        // Two cookies of one name mean someone else wrote one for this host, and which one a browser sends first is
+        // not ours to trust: a device cookie from a sibling host would pair with a code that host's owner holds.
+        const state = states.length === 1 ? openState(states[0], stateTenant(config), socialSecret()) : null;
         const code = new URL(request.url).searchParams.get("code");
         if (!isCode(code)) {
             // With the CMS's `ExternalAuth:CodeHandoff` off, a finished sign-in lands here with its tokens in
@@ -116,16 +122,17 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
                 saidNoCode = true;
                 console.warn("viewer sign-in: a social sign-in came back with no code. Is ExternalAuth:CodeHandoff on in the CMS?");
             }
-            return back(withReason(state?.path ?? "/", "social"), spent(), "#");
+            return finish(state?.path ?? "/", "social", "#");
         }
 
         const device = deviceCookie(header);
         // Without a state cookie this site did not start the sign-in, and with no device cookie the CMS
         // would refuse the code anyway. Neither asks the CMS.
-        if (!state || !device) return back(withReason(state?.path ?? "/", "social"), spent());
+        if (!state || !device) return finish(state?.path ?? "/", "social");
 
-        const result = await exchangeCode(config, code, device);
-        if (!result.ok) return back(withReason(state.path, result.reason === "mfa" ? "mfa" : "social"), spent());
-        return back(state.path, spent());
+        const result = await exchangeCode(config, code, device, visitorIp(config, request));
+        if (!result.ok) return finish(state.path, result.reason === "mfa" ? "mfa" : "social");
+        await clearSocialCookies();
+        return back(state.path);
     };
 }

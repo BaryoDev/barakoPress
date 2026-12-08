@@ -570,25 +570,44 @@ What has to be true:
   the CMS's `docs/social-sign-in.md`.
 - `PRESS_SECRET` (or `PRESS_PREVIEW_SECRET`) is set, 32 characters or more. It signs the cookie below.
   Without it the links do not show.
-- A site under `BASE_PATH` keeps `/api/auth/` at the root of the host. The two Press routes and the
-  cookies carry the prefix, the CMS start link does not.
+- Under `BASE_PATH=/kape-ana` the CMS is mounted under the same prefix, and `App:BaseUrl` is
+  `https://host/kape-ana`. That is the one layout that works. The CMS sends the provider back to
+  `/kape-ana/api/auth/{provider}/callback` and on to `/kape-ana/auth/social`, Press's state cookie is
+  scoped to `/kape-ana` and would never reach `/auth/social`, and the start link is
+  `/kape-ana/api/auth/{provider}/start`. The proxy hands `/kape-ana/api/auth/` to the API with the
+  prefix taken off, and everything else under `/kape-ana/` to Press. The CMS's own cookies are
+  `Path=/`, so they reach every hop. With `App:BaseUrl` at the root of the host and Press under a
+  prefix, the sign-in cannot finish.
 
 The flow, and which cookie goes where:
 
-1. The visitor follows a link to `/api/viewer/social?provider=google&next=/where/they/were`. A link
-   from a page on another site is refused. Press checks the provider against the CMS's list, sets
+1. The visitor follows a link to `/api/viewer/social?provider=google&next=/where/they/were`. A
+   request that the browser says came from a page on another site (`Sec-Fetch-Site`) is refused. A
+   client that sends neither that header nor `Origin` is let through, as on the other routes. Press checks the provider against the CMS's list, sets
    `__Host-press-social` (signed, `HttpOnly`, `Secure`, `SameSite=Lax`, ten minutes) holding the
    return path and the tenant, and redirects to `/api/auth/google/start?club={tenant}` on the same
-   host. The location is built from the config, never from the request's host.
+   host, under the base path if there is one. The location is built from the config, never from the
+   request's host.
 2. The CMS sets `social_device` and sends the browser to the provider and back to its own callback,
    which redirects to `{App:BaseUrl}/auth/social?code=...`.
 3. Press checks that its own cookie is present, signed and for this tenant. Then it posts the code
    to `POST /api/auth/social/exchange` with the tenant and only the `social_device` cookie. No other
-   cookie of the visitor's goes to the CMS. It does not retry: a code works once.
-4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in. The
+   cookie of the visitor's goes to the CMS. It does not retry: a code works once. A request that
+   carries two `social_device` cookies or two state cookies is refused without asking. When the site
+   names `sites.visitorIpHeader`, the visitor's address goes along as `X-Barako-Visitor-IP`, so the
+   CMS can limit the exchange per visitor and not per Press server. Press has no limiter of its own.
+4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and
+   only when its `club` (and the token's `tenant` claim, when it has one) is this site's tenant: the
+   CMS exchange ignores the tenant header, and a visitor can start a sign-in for another tenant at
+   the CMS directly. The session lasts as long as the token, up to a day, like a password session:
+   the CMS issues both for 15 minutes and Press has no refresh. The
    response is a redirect to the return path, which also clears both cookies and carries
    `Referrer-Policy: no-referrer`. A bad, used or expired code, a missing cookie, a timeout or a
    server error is the same redirect with `?signin=social` and no session.
+
+This flow assumes no hostile sibling subdomain until the CMS's `social_device` cookie carries a
+`__Host-` prefix: a script on a sibling host can set a cookie of that name for this host, and Press can
+only refuse the case where two arrive.
 
 The code is in the callback URL because the CMS puts it there. It is good for sixty seconds, works
 once and only for the browser that started the sign-in, so a copy from a log opens nothing, but do
@@ -601,7 +620,9 @@ second factor cannot sign in with a password here.
 
 A provider that the visitor cancels, or that the CMS refuses, sends the browser to `/login?fberror=...`
 on the site. Put a sign-in block on a page at `/login` and bind its `error` field to
-`{{query.fberror}}`: any value shows the same generic line, never the CMS's text.
+`{{query.fberror}}`: a value that is not one of the block's own reasons (`invalid`, `approval`,
+`social`, `mfa`) shows the generic "Could not sign in. Try again." and never the CMS's text. Each of
+those four shows its own fixed line.
 
 The provider list is read like any other tenant read: it carries the tenant, is cached and tagged
 under it, has the usual timeout, and a failure hides the links. A change to a tenant's providers

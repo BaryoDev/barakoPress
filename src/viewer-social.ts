@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { cookies } from "next/headers";
+import { cookieName, cookiePath, withBase } from "./base-path.js";
 import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
-import { authProviders, carriesSecretsSafely, deliveryHeaders } from "./delivery.js";
+import { authProviders, carriesSecretsSafely, deliveryHeaders, singleIp } from "./delivery.js";
 import { shareSecret } from "./site.js";
 import { openSession } from "./viewer.js";
 import { returnPath } from "./site-path.js";
@@ -47,20 +49,38 @@ export function socialSecret(): string | null {
 /** Whether a string from a query is a code the CMS could have issued. A longer one is refused unread. */
 export const isCode = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
 
-/** One cookie's value out of a `Cookie` header, or null. The value is not decoded. */
-export function cookieValue(header: string | null, name: string): string | null {
-    if (!header) return null;
+/**
+ * Every value a `Cookie` header holds for `name`, in the order sent, not decoded. A name can appear
+ * twice when a script on a sibling host sets one with a `Domain`, and the browser sends both. The
+ * callback uses the cookie only when there is exactly one, so which of two comes first never decides.
+ */
+export function cookieValues(header: string | null, name: string): string[] {
+    if (!header) return [];
+    const found: string[] = [];
     for (const part of header.split(";")) {
         const at = part.indexOf("=");
-        if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+        if (at > 0 && part.slice(0, at).trim() === name) found.push(part.slice(at + 1).trim());
     }
-    return null;
+    return found;
 }
 
-/** The device cookie's value, if it is shaped like the one the CMS sets. */
+/** The device cookie's value: exactly one cookie of that name, shaped like the one the CMS sets. Else null. */
 export function deviceCookie(header: string | null): string | null {
-    const value = cookieValue(header, DEVICE_COOKIE);
-    return value !== null && CODE.test(value) ? value : null;
+    const held = cookieValues(header, DEVICE_COOKIE);
+    return held.length === 1 && CODE.test(held[0]) ? held[0] : null;
+}
+
+/**
+ * Clears the state cookie and the device cookie in the browser. They go through `cookies().set`, like
+ * the viewer cookie, because Next re-reads a Set-Cookie header written by hand when it merges the two,
+ * and its reader drops a `Max-Age=0`. The past `expires` is what a browser needs either way. The
+ * CMS's own removal is Path=/, HttpOnly, Secure.
+ */
+export async function clearSocialCookies(): Promise<void> {
+    const jar = await cookies();
+    const gone = { httpOnly: true, secure: true, maxAge: 0, expires: new Date(0) } as const;
+    jar.set(cookieName(SOCIAL_COOKIE), "", { ...gone, sameSite: "lax", path: cookiePath() });
+    jar.set(DEVICE_COOKIE, "", { ...gone, path: "/" });
 }
 
 /** Providers the tenant offers: listed by the CMS, and one this site knows. Empty when anything is off or fails. */
@@ -78,12 +98,15 @@ export async function socialProviders(config: PressConfig): Promise<SocialProvid
 }
 
 /**
- * The browser address of the CMS start route, on this site's own host. It is a path, not a URL
- * built from the request: the CMS has to share the host for its device cookie to reach the exchange,
- * so the proxy that serves the site also serves `/api/auth`. `provider` is one of the fixed keys.
+ * The browser address of the CMS start route, on this site's own host. It is a path, not a URL built
+ * from the request: the CMS has to share the host for its device cookie to reach the exchange, so the
+ * proxy that serves the site also serves the CMS's `/api/auth/` under the same path the site has. At
+ * the root of a host that is `/api/auth/`; under `BASE_PATH=/kape-ana` it is `/kape-ana/api/auth/`,
+ * which is also where `App:BaseUrl` (with the prefix) makes the CMS send the provider's callback and the
+ * return to `/kape-ana/auth/social`. `provider` is one of the fixed keys.
  */
 export function startPath(provider: SocialProvider, tenant: string | undefined): string {
-    return `/api/auth/${provider}/start${tenant ? `?${new URLSearchParams({ club: tenant })}` : ""}`;
+    return withBase(`/api/auth/${provider}/start${tenant ? `?${new URLSearchParams({ club: tenant })}` : ""}`);
 }
 
 /*
@@ -120,8 +143,10 @@ export function openState(
     if (!value || !secret) return null;
     const m = STATE.exec(value);
     if (!m) return null;
-    const actual = Buffer.from(m[2], "base64url");
-    const expected = Buffer.from(sign(m[1], secret), "base64url");
+    // The encoded strings are compared, not the bytes they decode to: base64url has spellings of one
+    // signature, and only the one `sign` writes is a cookie this server made.
+    const actual = Buffer.from(m[2]);
+    const expected = Buffer.from(sign(m[1], secret));
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
     let parsed: { n?: unknown; p?: unknown; t?: unknown; e?: unknown };
     try {
@@ -141,6 +166,16 @@ export const stateTenant = (config: PressConfig): string => (pinnedTenant(config
 
 export type ExchangeResult = { ok: true } | { ok: false; reason: "invalid" | "mfa" | "unavailable" };
 
+/** The `tenant` claim the CMS puts in a token, lower case, or null when there is none to read. */
+function tenantClaim(token: string): string | null {
+    try {
+        const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { tenant?: unknown };
+        return typeof claims.tenant === "string" ? claims.tenant.trim().toLowerCase() : null;
+    } catch {
+        return null;
+    }
+}
+
 /** The `exp` claim of a JWT as an ISO time, for how long the cookie lives. The CMS signed it and checks it on every use. */
 function expiryOf(token: string): string | undefined {
     try {
@@ -157,9 +192,11 @@ function expiryOf(token: string): string | undefined {
  * a server error each end here with no cookie written, and nothing is asked twice: the code is
  * single use. Nothing in the answer is logged.
  */
-export async function exchangeCode(config: PressConfig, code: string, device: string): Promise<ExchangeResult> {
+export async function exchangeCode(config: PressConfig, code: string, device: string, visitorIp?: string): Promise<ExchangeResult> {
     // The code and the token do not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
+    // Who is asking, as the share redeem sends it, so the CMS can limit by visitor and not by this server.
+    const address = singleIp(visitorIp);
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/social/exchange`, {
@@ -168,6 +205,7 @@ export async function exchangeCode(config: PressConfig, code: string, device: st
                 ...(deliveryHeaders(config) as Record<string, string>),
                 "content-type": "application/json",
                 cookie: `${DEVICE_COOKIE}=${device}`,
+                ...(address ? { "X-Barako-Visitor-IP": address } : {}),
             },
             body: JSON.stringify({ code }),
             cache: "no-store",
@@ -182,7 +220,7 @@ export async function exchangeCode(config: PressConfig, code: string, device: st
         console.warn(`viewer sign-in: the CMS answered the social exchange with ${res.status}`);
         return { ok: false, reason: "unavailable" };
     }
-    let body: { token?: unknown; requiresMfa?: unknown };
+    let body: { token?: unknown; requiresMfa?: unknown; club?: unknown };
     try {
         body = await res.json();
     } catch {
@@ -191,6 +229,14 @@ export async function exchangeCode(config: PressConfig, code: string, device: st
     // The challenge token is dropped unread: there is no step here to finish it at.
     if (body.requiresMfa === true) return { ok: false, reason: "mfa" };
     const token = body.token;
+    // The CMS exchange ignores the tenant header: it answers for the club the sign-in was started with, and
+    // a visitor can start one for another tenant at the CMS directly. Only a token for this site's tenant
+    // becomes this site's session. Kept to this path: the password path asks the CMS for this tenant itself.
+    const wanted = stateTenant(config);
+    const club = typeof body.club === "string" ? body.club.trim().toLowerCase() : "";
+    if (club !== wanted) return { ok: false, reason: "invalid" };
+    const claimed = typeof token === "string" ? tenantClaim(token) : null;
+    if (wanted !== "" && claimed !== null && claimed !== wanted) return { ok: false, reason: "invalid" };
     return (await openSession(token, typeof token === "string" ? expiryOf(token) : undefined))
         ? { ok: true }
         : { ok: false, reason: "unavailable" };

@@ -121,7 +121,8 @@ CMS sends the tokens back in a URL fragment that a server never sees, so a visit
 button lands back on the page they started from with "Could not sign in with that account", the server log says
 once that a social sign-in came back with no code, and no session starts. Press and the API also have
 to answer on one host name, with `/api/auth/` sent to the API, because the CMS's `social_device`
-cookie has no `Domain`. `PRESS_SECRET` has to be set, or the buttons do not show. The setup, the flow
+cookie has no `Domain`. Under `BASE_PATH`, set the API's `App:BaseUrl` to the site's address with the
+prefix and send `{prefix}/api/auth/` to the API. `PRESS_SECRET` has to be set, or the buttons do not show. The setup, the flow
 and what each cookie does are in [Pages, signing in with Google, GitHub or Facebook](https://github.com/BaryoDev/barakoPress/blob/master/docs/pages.md#signing-in-with-google-github-or-facebook).
 
 `createHome` serves whatever the tenant picked for `/`: the page at `HomePath`, the index of
