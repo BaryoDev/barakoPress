@@ -532,7 +532,8 @@ The `viewerSignIn` block is a plain form that posts `username`, `password` and `
 `/api/viewer/login`. It needs no page script. The route sets the `HttpOnly` cookie and answers a form
 with a redirect to `next` (a path on this site, `/` otherwise); a failed sign-in comes back with
 `?signin=invalid` (or `approval`), and binding the block's `error` field to `{{query.signin}}` shows
-why. The block draws nothing for a viewer who is already signed in, and nothing when `viewerSessions`
+why. An account that needs a code comes back with `?signin=code` and gets the code form (see
+[A second sign-in step](#a-second-sign-in-step)). The block draws nothing for a viewer who is already signed in, and nothing when `viewerSessions`
 is off. It is a `perViewer` block, so only a `createViewerPage` route shows it. The token is never in
 its markup, props or the redirect.
 
@@ -638,9 +639,9 @@ once and only for the browser that started the sign-in, so a copy from a log ope
 not keep query strings of `/auth/social` in your proxy's access log anyway. Press never logs the URL
 or the code, and the token is never in a URL, a page or a log line.
 
-An account with a second factor gets `?signin=mfa` and no session. The sign-in block says the site
-cannot ask for a second step yet. The password path has no such step either: an account with a
-second factor cannot sign in with a password here.
+An account with a second factor gets `?signin=code` and no session yet, and finishes at the code
+screen described in [A second sign-in step](#a-second-sign-in-step). The same account on a site with
+no secret to hold the challenge with gets `?signin=mfa`.
 
 A provider that the visitor cancels, or that the CMS refuses, sends the browser to `/login?fberror=...`
 on the site. Press's own routes send a failure back with `?signin=...` to the page the visitor came
@@ -653,11 +654,64 @@ from, and that can be `/login` too. So on the page at `/login`, bind both fields
 
 One line shows. `error` wins when both are set. A value that is not one of the block's own reasons
 (`invalid`, `approval`, `social`, `mfa`) shows the generic "Could not sign in. Try again." and never
-the CMS's text, and each of those four shows its own fixed line.
+the CMS's text, and each of those four shows its own fixed line. `code` shows no line while the
+visitor holds a challenge, because the code form is the answer, and the generic line when they do not.
 
 The provider list is read like any other tenant read: it carries the tenant, is cached and tagged
 under it, has the usual timeout, and a failure hides the links. A change to a tenant's providers
 shows when its tag is next purged or the backstop runs out.
 
-Not built yet: token refresh, and a step for an account with a second factor, on the password and
-the social path alike.
+### A second sign-in step
+
+An account with a second factor (a code from an authenticator app, or a recovery code) signs in in
+two steps, on the password path and on the provider path alike. Mount one more route. It answers 404
+while `viewerSessions` is off.
+
+```ts
+// app/api/viewer/verify/route.ts
+export const POST = createViewerVerifyRoute(config);
+```
+
+What has to be true: the CMS is barakoCMS 4.0 or later, or 5.5.0 for a provider sign-in, the same
+`CMS_URL` rule as above holds, and `PRESS_SECRET` (or `PRESS_PREVIEW_SECRET`) is set, 32 characters or
+more. Without the secret an account that needs a code gets `?signin=mfa` and the line "That account
+asks for a second step, which this site is not set up for", and the server log says once that the
+step is off. A CMS that never asks for a second step changes nothing here.
+
+The flow, and which cookie goes where:
+
+1. The password is right, or the provider has vouched for the visitor, and the CMS answers
+   `requiresMfa` with a challenge in place of a token. Press keeps the challenge in
+   `__Host-press-mfa` (`__Secure-press-mfa`, scoped to the prefix, under a base path): `HttpOnly`,
+   `Secure`, `SameSite=Lax`, five minutes, which is how long the CMS keeps a challenge. The value is
+   encrypted with a key derived from `PRESS_SECRET` for this one purpose, and holds the challenge, the
+   return path and the tenant. The challenge is never in a page, a prop, a URL, a response body or a
+   log line. The visitor is redirected to the return path with `?signin=code`. A JSON caller of
+   `/api/viewer/login` gets 202 `{ "signedIn": false, "step": "code" }` and the same cookie.
+2. While this browser holds a challenge for the site, the `viewerSignIn` block draws a code form in
+   place of the password form and the provider links, with the same look. It posts `code` to
+   `/api/viewer/verify`, under the base path if there is one, so `/api/api/viewer/verify` under
+   `BASE_PATH=/api`. It carries `next` too, only so a visitor whose challenge has gone lands on the
+   right page. A second button, "Use a different account", posts `cancel` and ends the attempt without
+   asking the CMS.
+3. The route opens the cookie, which must be exactly one cookie, sealed by this server for this
+   tenant and not expired, and posts `{ "challengeToken", "code" }` to `POST /api/auth/mfa/verify`
+   with the tenant. No cookie of the visitor's goes along. Press decides nothing about the code: it
+   trims the ends and refuses one longer than 64 characters, and the CMS does the rest.
+4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and only
+   when the token's `tenant` claim is this site's tenant. The challenge names a person and not a
+   tenant, and the CMS answers for the tenant of the request, so Press checks it and does not rely on
+   the CMS to. The response is a redirect to the return path.
+5. Every exit clears the challenge cookie, a good code included. A wrong code, an expired challenge,
+   a challenge for another tenant, one used already, a locked account, the CMS's sign-in limit, a CMS
+   with no second step route and a CMS that did not answer all end the same way: a redirect to the
+   return path with `?signin=verify`, the password form, the line "Could not sign in. Try again.",
+   and no viewer cookie. Nothing in the page says which step failed or why. The visitor starts again
+   from the password. A request that the browser says came from a page on another site is refused with
+   403 and clears nothing.
+
+The CMS limits attempts. A wrong code counts toward the account lockout there (five wrong codes lock
+the account for 15 minutes), and the sign-in limit counts the password step and the code step from
+Press's address together. Press keeps no counter of its own.
+
+Not built yet: token refresh.

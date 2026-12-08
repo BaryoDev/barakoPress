@@ -930,8 +930,8 @@ export interface PressConfig {
     structuredData?: boolean;
     /**
      * True turns on viewer sessions (#7): `createViewerLoginRoute` and `createViewerLogoutRoute` answer,
-     * and `createViewerPage` can bind `{{viewer.X}}`. The two social sign-in routes answer only with
-     * it too. Unset, all of them answer 404 and no cookie is read, so a site that does not opt in is
+     * and `createViewerPage` can bind `{{viewer.X}}`. The two social sign-in routes and the second
+     * step route (`createViewerVerifyRoute`) answer only with it too. Unset, all of them answer 404 and no cookie is read, so a site that does not opt in is
      * unchanged.
      */
     viewerSessions?: boolean;

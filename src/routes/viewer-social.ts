@@ -34,7 +34,9 @@ import { withReason } from "./viewer-login.js";
  * vouched for the visitor. The code is in the URL by the CMS's design, so this route never logs the
  * URL or the code, sends `Referrer-Policy: no-referrer`, and answers every case with a redirect, so
  * the code does not stay in the address bar or in history. It does not check where the request came
- * from: it always comes from another site, through the provider.
+ * from: it always comes from another site, through the provider. An account that needs a second step
+ * has its challenge held in the challenge cookie and is sent back with `?signin=code`, where the
+ * sign-in block draws the code form (see `routes/viewer-verify.ts`).
  */
 
 const NO_STORE = { "cache-control": "no-store", "referrer-policy": "no-referrer" } as const;
@@ -137,8 +139,9 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         // would refuse the code anyway. Neither asks the CMS.
         if (!state || !device) return finish(state?.path ?? "/", "social");
 
-        const result = await exchangeCode(config, code, device, visitorIp(config, request));
-        if (!result.ok) return finish(state.path, result.reason === "mfa" ? "mfa" : "social");
+        const result = await exchangeCode(config, code, device, visitorIp(config, request), state.path);
+        // "code" and "mfa" are told apart from a refusal: the first leads to the code screen, the second says this site cannot take one.
+        if (!result.ok) return finish(state.path, result.reason === "mfa" || result.reason === "code" ? result.reason : "social");
         await clearSocialCookies();
         return back(state.path);
     };

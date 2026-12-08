@@ -62,6 +62,7 @@ const { forgetCachedReads, cacheTagFor, authProviders } = await import("./delive
 const { VIEWER_COOKIE, signIn, signOut } = await import("./viewer.js");
 const { returnPath } = await import("./site-path.js");
 const { sealState, openState, exchangeCode, SOCIAL_COOKIE } = await import("./viewer-social.js");
+const { CHALLENGE_COOKIE, openChallenge } = await import("./viewer-challenge.js");
 const { createViewerSocialStartRoute, createViewerSocialCallbackRoute } = await import("./routes/viewer-social.js");
 const { createViewerPage } = await import("./screens/page.js");
 const { createBlockRegistry } = await import("./blocks/registry.js");
@@ -635,11 +636,14 @@ describe("the callback without a good sign-in", () => {
         }
     });
 
-    it("tells the visitor a second step is needed, and does not carry the challenge anywhere", async () => {
+    it("leads an account that needs a second step to the code screen, with the challenge held in its own sealed cookie and nowhere else", async () => {
         exchangeAnswer = () => Response.json({ token: null, refreshToken: null, requiresMfa: true, mfaChallengeToken: CHALLENGE, club: "t" });
         const { state } = await begin();
         const res = await createViewerSocialCallbackRoute(on)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
-        screen(res, "/members", "mfa");
+        screen(res, "/members", "code");
+        // The challenge is in the cookie a later request reads, bound to the return path and this tenant, and not in the clear.
+        expect(openChallenge(jar[cookieName(CHALLENGE_COOKIE)], "t", SECRET)).toEqual({ challenge: CHALLENGE, path: "/members" });
+        expect(jar[cookieName(CHALLENGE_COOKIE)]).not.toContain(CHALLENGE);
         expect([...res.headers.entries()].join("\n")).not.toContain(CHALLENGE);
         expect(setCookies(res).join("\n")).not.toContain(CHALLENGE);
         expect(await res.text()).not.toContain(CHALLENGE);

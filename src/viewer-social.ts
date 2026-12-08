@@ -5,6 +5,7 @@ import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
 import { authProviders, carriesSecretsSafely, deliveryHeaders, singleIp } from "./delivery.js";
 import { shareSecret } from "./site.js";
 import { openSession } from "./viewer.js";
+import { holdChallenge } from "./viewer-challenge.js";
 import { returnPath } from "./site-path.js";
 
 /*
@@ -183,10 +184,11 @@ export function openState(
 /** The tenant a state cookie is bound to. A site with none is bound to the empty string. */
 export const stateTenant = (config: PressConfig): string => (pinnedTenant(config) ?? "").toLowerCase();
 
-export type ExchangeResult = { ok: true } | { ok: false; reason: "invalid" | "mfa" | "unavailable" };
+/** `"code"`: the account needs a second step and the challenge is held. `"mfa"`: it does, and this site cannot hold the challenge. */
+export type ExchangeResult = { ok: true } | { ok: false; reason: "invalid" | "mfa" | "code" | "unavailable" };
 
 /** The `tenant` claim the CMS puts in a token, lower case, or null when there is none to read. */
-function tenantClaim(token: string): string | null {
+export function tenantClaim(token: string): string | null {
     try {
         const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { tenant?: unknown };
         return typeof claims.tenant === "string" ? claims.tenant.trim().toLowerCase() : null;
@@ -208,10 +210,17 @@ function expiryOf(token: string): string | undefined {
 /**
  * Swaps the one-time code for a session. Sends the code and the device cookie, under the name it
  * arrived with, which is the only browser cookie that goes, and the tenant like every other CMS call. A refused code, a timeout and
- * a server error each end here with no cookie written, and nothing is asked twice: the code is
- * single use. Nothing in the answer is logged.
+ * a server error each end here with no viewer cookie written, and nothing is asked twice: the code is
+ * single use. Nothing in the answer is logged. An account that needs a second step gets its challenge
+ * held in the challenge cookie, bound to `returnTo`, which is where the second step sends the visitor.
  */
-export async function exchangeCode(config: PressConfig, code: string, device: DeviceCookie, visitorIp?: string): Promise<ExchangeResult> {
+export async function exchangeCode(
+    config: PressConfig,
+    code: string,
+    device: DeviceCookie,
+    visitorIp?: string,
+    returnTo = "/",
+): Promise<ExchangeResult> {
     // The code and the token do not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
     // Who is asking, as the share redeem sends it, so the CMS can limit by visitor and not by this server.
@@ -247,9 +256,7 @@ export async function exchangeCode(config: PressConfig, code: string, device: De
     }
     // A 200 can carry `null`, a number, a string or a list, and none of those has a field to read.
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, reason: "unavailable" };
-    const body = parsed as { token?: unknown; requiresMfa?: unknown; club?: unknown };
-    // The challenge token is dropped unread: there is no step here to finish it at.
-    if (body.requiresMfa === true) return { ok: false, reason: "mfa" };
+    const body = parsed as { token?: unknown; requiresMfa?: unknown; mfaChallengeToken?: unknown; club?: unknown };
     const token = body.token;
     // A CMS may answer for the club the sign-in was started with and ignore the tenant header, and a visitor
     // can start a sign-in for another tenant at the CMS directly. So the club is checked here, not left to the
@@ -257,6 +264,10 @@ export async function exchangeCode(config: PressConfig, code: string, device: De
     const wanted = stateTenant(config);
     const club = typeof body.club === "string" ? body.club.trim().toLowerCase() : "";
     if (club !== wanted) return { ok: false, reason: "invalid" };
+    // The club is checked before the challenge is kept, so a challenge for another tenant is never held.
+    if (body.requiresMfa === true) {
+        return (await holdChallenge(config, body.mfaChallengeToken, returnTo)) ? { ok: false, reason: "code" } : { ok: false, reason: "mfa" };
+    }
     const claimed = typeof token === "string" ? tenantClaim(token) : null;
     if (wanted !== "" && claimed !== null && claimed !== wanted) return { ok: false, reason: "invalid" };
     return (await openSession(token, typeof token === "string" ? expiryOf(token) : undefined))

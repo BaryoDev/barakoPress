@@ -8,6 +8,7 @@ import { HeaderLink, type HeaderLinkStyles } from "../screens/header-menu.js";
 import { CURRENT_CSS, DROPDOWN_CSS, headerLinkStyles } from "../screens/header-styles.js";
 import { sitePath } from "../site-path.js";
 import { getViewer } from "../viewer.js";
+import { pendingSecondStep } from "../viewer-challenge.js";
 import { SOCIAL_PROVIDERS, socialProviders } from "../viewer-social.js";
 import { boundToConfig } from "./built-in.js";
 import { defineBlock, type BlockDefinition } from "./schema.js";
@@ -160,6 +161,11 @@ function siteLogo(config: PressConfig): BlockDefinition {
  * signed in and nothing at all when sessions are off. Under the form it draws a link for each of
  * Google, GitHub and Facebook that the CMS lists for the tenant. A CMS that cannot be asked, or lists
  * none, leaves the form as it was.
+ *
+ * For an account that needs a second step it draws a code form in place of the password form and the
+ * provider links, when this browser holds a challenge for the site. It learns that from the cookie and
+ * is handed nothing of the challenge. The code form has the same look, and its one line for a failure
+ * is the generic one, since the route does not say what was wrong.
  */
 type SignInProps = { title?: string; next?: string; error?: string; providerError?: string };
 
@@ -167,7 +173,7 @@ const SIGN_IN_MESSAGES = new Map([
     ["invalid", "That username or password is not right."],
     ["approval", "This device has to be approved before you can sign in."],
     ["social", "Could not sign in with that account. Try again."],
-    ["mfa", "That account asks for a second step, which this site cannot do yet. Sign in another way."],
+    ["mfa", "That account asks for a second step, which this site is not set up for. Sign in another way."],
 ]);
 
 function viewerSignIn(config: PressConfig): BlockDefinition {
@@ -187,11 +193,13 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
         component: async ({ props, theme }) => {
             if (config.viewerSessions !== true) return null;
             if (await getViewer(config)) return null;
-            const providers = await socialProviders(config);
+            const secondStep = await pendingSecondStep(config);
+            const providers = secondStep ? [] : await socialProviders(config);
             const next = sitePath(props.next);
             // `error` wins when both are set. Either one shows its own fixed line, or the generic one for a value it does not know.
             const reason = props.error || props.providerError;
-            const problem = reason ? (SIGN_IN_MESSAGES.get(reason) ?? "Could not sign in. Try again.") : undefined;
+            // `code` is the answer that brought a visitor to the code form, so it is a line only when there is no form to show.
+            const problem = reason && !(secondStep && reason === "code") ? (SIGN_IN_MESSAGES.get(reason) ?? "Could not sign in. Try again.") : undefined;
             const field: CSSProperties = {
                 display: "block",
                 width: "100%",
@@ -203,6 +211,34 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                 border: `1px solid ${theme.colors.hairline}`,
                 borderRadius: theme.radii.control,
             };
+            if (secondStep) {
+                return (
+                    <form
+                        method="post"
+                        action={underBase("/api/viewer/verify")}
+                        data-press="viewer-second-step"
+                        style={{ display: "grid", gap: spaceOf(theme, "md"), maxWidth: "24rem" }}
+                    >
+                        {props.title && <h2 style={{ margin: 0, fontFamily: theme.fonts.heading }}>{props.title}</h2>}
+                        {problem && (
+                            <p role="alert" style={{ margin: 0, color: theme.colors.ink }}>
+                                {problem}
+                            </p>
+                        )}
+                        <input type="hidden" name="next" value={next} />
+                        <label>
+                            Enter the code from your authenticator app, or a recovery code.
+                            <input name="code" autoComplete="one-time-code" spellCheck={false} required style={field} />
+                        </label>
+                        <button type="submit" style={{ ...field, width: "auto", cursor: "pointer" }}>
+                            Verify
+                        </button>
+                        <button type="submit" name="cancel" value="1" formNoValidate style={{ ...field, width: "auto", cursor: "pointer" }}>
+                            Use a different account
+                        </button>
+                    </form>
+                );
+            }
             const form = (
                 <form
                     method="post"

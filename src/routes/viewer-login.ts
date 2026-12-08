@@ -12,6 +12,10 @@ import { sameOrigin } from "./share.js";
  * response. A form is answered with a redirect to `next` (a path on this site, `/` otherwise), with
  * `?signin=<reason>` added when it failed. Answers 404 unless the config sets `viewerSessions`, so a
  * site that does not opt in has no such route.
+ *
+ * An account that needs a second step gets `?signin=code` and a challenge cookie, and the block draws
+ * the code form (see `routes/viewer-verify.ts`). A JSON caller gets 202 `{ "signedIn": false, "step": "code" }`
+ * and the same cookie.
  */
 
 const MAX_BODY_BYTES = 4096;
@@ -58,9 +62,10 @@ export function createViewerLoginRoute(base: PressConfig) {
         const form = isForm(request);
         const credentials = await readCredentials(request);
         if (!credentials) return form ? see(withReason("/", "invalid")) : reply(400, { error: "bad request" });
-        const result = await signIn(config, { username: credentials.username, password: credentials.password });
+        const result = await signIn(config, { username: credentials.username, password: credentials.password }, credentials.next);
         if (form) return see(result.ok ? credentials.next : withReason(credentials.next, result.reason));
         if (result.ok) return reply(200, { signedIn: true });
+        if (result.reason === "code") return reply(202, { signedIn: false, step: "code" });
         if (result.reason === "invalid") return reply(401, { error: "invalid" });
         if (result.reason === "approval") return reply(403, { error: "approval" });
         return reply(502, { error: "unavailable" });

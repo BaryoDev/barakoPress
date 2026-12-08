@@ -414,6 +414,7 @@ export type { BindingReport, BindingReportOptions } from "./routes/binding-repor
 export { createViewerLoginRoute } from "./routes/viewer-login.js";
 export { createViewerLogoutRoute } from "./routes/viewer-logout.js";
 export { createViewerSocialStartRoute, createViewerSocialCallbackRoute } from "./routes/viewer-social.js";
+export { createViewerVerifyRoute } from "./routes/viewer-verify.js";
 export { createViewerTransitionRoute } from "./routes/viewer-transition.js";
 export { signIn, signOut, getViewer, VIEWER_COOKIE } from "./viewer.js";
 export type { Viewer, ViewerCredentials, ViewerGate, SignInResult } from "./viewer.js";
