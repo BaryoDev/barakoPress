@@ -600,9 +600,10 @@ async function drawEntryBlocks(
  * place, for after it. The blocks come from the list `entryBlocks` already resolved, so this reads
  * nothing, and they went through the same viewer rules as the ones drawn after the view. Where the
  * output is shared, a block the viewer may not see is not in the list, so its marker finds nothing
- * and is said like any unknown id. Where it is per viewer, a gated block stays in the list and its
- * gate draws what it draws after the view, its fallback or an empty wrapper, here instead. A body
- * with no marker line, or none the split took out, is not touched.
+ * and is said like any unknown id. Where it is per viewer, a gated block the viewer may not see is
+ * taken out of the list when the blocks are bound, so its marker is the same as one naming nothing,
+ * and its fallback, if it has one, is drawn after the view with no id. A body with no marker line,
+ * or none the split took out, is not touched.
  *
  * A placed block sits in a wrapper with the theme's `lg` space above and below. The prose styles
  * give a paragraph a top margin and nothing under it, and zero the first child, so without one the

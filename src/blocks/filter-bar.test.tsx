@@ -27,6 +27,7 @@ vi.mock("next/navigation", () => ({
         throw Object.assign(new Error(`NEXT_REDIRECT ${to}`), { digest: "NEXT_REDIRECT" });
     },
 }));
+vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("next/link", () => ({
     default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
         <a href={href} {...rest}>
@@ -37,7 +38,7 @@ vi.mock("next/link", () => ({
 
 const { defineConfig } = await import("../config.js");
 const { forgetCachedReads } = await import("../delivery.js");
-const { createPage } = await import("../screens/page.js");
+const { createPage, createViewerPage } = await import("../screens/page.js");
 const { createSiteLayout } = await import("../screens/site-layout.js");
 const { createBlockRegistry } = await import("./registry.js");
 const { createBlockSchemaRoute } = await import("../routes/block-schema.js");
@@ -544,5 +545,34 @@ describe("the schema", () => {
         ]);
         expect(fields.find((f) => f.name === "field")?.required).toBe(true);
         expect(fields.find((f) => f.name === "state")?.bindable).toBe(false);
+    });
+});
+
+describe("a gated block the viewer may not see", () => {
+    const vault = defineBlock<{}, "content">({
+        type: "vault",
+        label: "Vault",
+        gate: { roles: ["Member"] },
+        fields: [{ name: "content", kind: "slots", label: "Content" }],
+        component: ({ slots }) => <section>{slots.content}</section>,
+    });
+    const gated = createBlockRegistry(config, [vault]);
+    const list = () => source({ collection: "packages" }, [bar({ field: "Category" }), repeat([text("[[{{item.Title}}]]")])]);
+
+    async function viewerPage(blocks: unknown[]): Promise<string> {
+        pages["/about"] = { id: "p1", slug: "about", data: { Title: "About", Slug: "about", Blocks: blocks } };
+        requestHeaders = new Headers({ host: "academy.example" });
+        const Page = createViewerPage(config, gated);
+        return html(await Page({ params: Promise.resolve({ path: ["about"] }), searchParams: Promise.resolve({}) }));
+    }
+
+    it("takes no filter number, so the bar that is drawn keeps the id it has without it", async () => {
+        const without = await viewerPage([list()]);
+        const out = await viewerPage([{ type: "vault", props: { content: [[list()]] } }, list()]);
+
+        expect(out).not.toContain('data-block="vault"');
+        expect(out).toContain('data-bp-filter="f1-body"');
+        expect(out).not.toContain("f2-body");
+        expect(out).toBe(without);
     });
 });

@@ -148,7 +148,10 @@ export interface BlockComponentProps<P extends BlockProps = BlockProps, S extend
 
 export interface BlockGate {
     roles?: readonly string[];
-    /** Drawn in place of the block for a visitor the gate refuses. Server-rendered, never a prop. */
+    /**
+     * Drawn in place of the block for a visitor the gate refuses. Server-rendered, never a prop. It
+     * takes the block's place in the list but not its type or its id, so it does not name the block.
+     */
     fallback?: ReactNode;
 }
 

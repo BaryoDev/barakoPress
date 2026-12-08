@@ -11,6 +11,10 @@ import type { BlockDefinition, ResolvedBlock } from "./schema.js";
  * so a session cookie from another tenant's host admits nobody. The calls the block makes while it
  * renders carry a viewer token minted on the server; a block without a gate never gets one. The
  * token is held in this process only and is not in the output.
+ *
+ * A viewer the gate refuses never reaches the check below on a page drawn through `pageBlocks`:
+ * `bindBlocks` takes the block out first, so there is no wrapper to leave behind. The check stays
+ * as the last line for a list drawn some other way.
  */
 function gated(config: PressConfig, definition: BlockDefinition): BlockDefinition {
     const gate = definition.gate!;

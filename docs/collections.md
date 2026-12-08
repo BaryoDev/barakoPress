@@ -177,8 +177,8 @@ A block is drawn once, at the first marker that names it, with the theme's `lg` 
 names no block of the entry (a wrong id, a block this reader may not see, an id that is not an id, or a second
 marker for a block already placed) draws nothing, and the line is taken out and the paragraphs either side join.
 The server log gets one line for the body that says how many markers drew nothing, with the first few ids. On a page
-drawn per viewer, a gated block is still in the list: its marker draws what the block draws after the view for
-a reader the gate refuses, its fallback or an empty wrapper, and none of its content. A body holds at most 100
+drawn per viewer, a gated block the reader may not see is left out of the list, so its marker draws nothing, the
+same as a marker that names no block, and its fallback, if it has one, follows the view. A body holds at most 100
 markers; past that they stay text. A block the body placed is not drawn again after the view. The blocks it did not
 place follow the view in their stored order.
 

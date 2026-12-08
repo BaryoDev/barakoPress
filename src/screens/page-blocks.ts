@@ -52,10 +52,13 @@ export async function pageBlocks(
         },
         // A table that reads as the viewer. Only where the output is never cached.
         ...(options.perViewer && config.viewerSessions === true
+            ? { viewerReader: () => viewerReader(config), viewerEntryReader: () => viewerEntryReader(config) }
+            : {}),
+        // The same check a gated block makes when it draws, asked before its wrapper is made so a
+        // refused block leaves nothing in the page. With sessions off there is no viewer, so every
+        // gate refuses, which is what the block's own check would say.
+        ...(options.perViewer
             ? {
-                  viewerReader: () => viewerReader(config),
-                  viewerEntryReader: () => viewerEntryReader(config),
-                  // The same check a gated block makes when it draws, for a listing of the blocks.
                   canSee: async (gate: { roles?: readonly string[] }) =>
                       gateOutcome(await getViewer(config), { roles: gate.roles }, pinnedTenant(config)) === "allow",
               }
