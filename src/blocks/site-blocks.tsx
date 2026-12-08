@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { siteWithBase, withBase } from "../base-path.js";
+import { siteWithBase, underBase, withBase } from "../base-path.js";
 import type { CSSProperties } from "react";
 import { Asset } from "../assets.js";
 import type { PressConfig } from "../config.js";
@@ -8,6 +8,7 @@ import { HeaderLink, type HeaderLinkStyles } from "../screens/header-menu.js";
 import { CURRENT_CSS, DROPDOWN_CSS, headerLinkStyles } from "../screens/header-styles.js";
 import { sitePath } from "../site-path.js";
 import { getViewer } from "../viewer.js";
+import { SOCIAL_PROVIDERS, socialProviders } from "../viewer-social.js";
 import { boundToConfig } from "./built-in.js";
 import { defineBlock, type BlockDefinition } from "./schema.js";
 import { SPACES, spaceOf } from "./tokens.js";
@@ -156,13 +157,17 @@ function siteLogo(config: PressConfig): BlockDefinition {
  * A sign-in form for viewer sessions (#7). A plain form that posts to the viewer login route, so it
  * works without page script. The route sets the http-only cookie and redirects back; the token is
  * never in this markup, a prop or a response body. It draws nothing for a viewer who is already
- * signed in and nothing at all when sessions are off.
+ * signed in and nothing at all when sessions are off. Under the form it draws a link for each of
+ * Google, GitHub and Facebook that the CMS lists for the tenant. A CMS that cannot be asked, or lists
+ * none, leaves the form as it was.
  */
-type SignInProps = { title?: string; next?: string; error?: string };
+type SignInProps = { title?: string; next?: string; error?: string; providerError?: string };
 
 const SIGN_IN_MESSAGES = new Map([
     ["invalid", "That username or password is not right."],
     ["approval", "This device has to be approved before you can sign in."],
+    ["social", "Could not sign in with that account. Try again."],
+    ["mfa", "That account asks for a second step, which this site cannot do yet. Sign in another way."],
 ]);
 
 function viewerSignIn(config: PressConfig): BlockDefinition {
@@ -176,11 +181,17 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
             { name: "next", kind: "text", label: "Go to after signing in (a path)" },
             // Bind it to {{query.signin}}: the route adds ?signin=invalid when a sign-in fails.
             { name: "error", kind: "text", label: "Why the last attempt failed" },
+            // Bind it to {{query.fberror}} on the page at /login: the CMS sends a cancelled or refused provider there.
+            { name: "providerError", kind: "text", label: "Why the provider sign-in failed" },
         ],
         component: async ({ props, theme }) => {
             if (config.viewerSessions !== true) return null;
             if (await getViewer(config)) return null;
-            const problem = props.error ? (SIGN_IN_MESSAGES.get(props.error) ?? "Could not sign in. Try again.") : undefined;
+            const providers = await socialProviders(config);
+            const next = sitePath(props.next);
+            // `error` wins when both are set. Either one shows its own fixed line, or the generic one for a value it does not know.
+            const reason = props.error || props.providerError;
+            const problem = reason ? (SIGN_IN_MESSAGES.get(reason) ?? "Could not sign in. Try again.") : undefined;
             const field: CSSProperties = {
                 display: "block",
                 width: "100%",
@@ -192,7 +203,7 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                 border: `1px solid ${theme.colors.hairline}`,
                 borderRadius: theme.radii.control,
             };
-            return (
+            const form = (
                 <form
                     method="post"
                     action={withBase("/api/viewer/login")}
@@ -205,7 +216,7 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                             {problem}
                         </p>
                     )}
-                    <input type="hidden" name="next" value={sitePath(props.next)} />
+                    <input type="hidden" name="next" value={next} />
                     <label>
                         Username
                         <input name="username" autoComplete="username" required style={field} />
@@ -218,6 +229,23 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                         Sign in
                     </button>
                 </form>
+            );
+            if (providers.length === 0) return form;
+            return (
+                <>
+                    {form}
+                    <div data-press="viewer-social" style={{ display: "grid", gap: spaceOf(theme, "sm"), maxWidth: "24rem", marginTop: spaceOf(theme, "md") }}>
+                        {SOCIAL_PROVIDERS.filter((p) => providers.includes(p.key)).map((p) => (
+                            <a
+                                key={p.key}
+                                href={underBase(`/api/viewer/social?${new URLSearchParams({ provider: p.key, next })}`)}
+                                style={{ ...field, width: "auto", cursor: "pointer", textAlign: "center", textDecoration: "none" }}
+                            >
+                                Continue with {p.label}
+                            </a>
+                        ))}
+                    </div>
+                </>
             );
         },
     });

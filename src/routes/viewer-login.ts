@@ -22,7 +22,8 @@ const reply = (status: number, body: Record<string, unknown>) =>
 
 const isForm = (request: Request) => (request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded");
 
-function withReason(path: string, reason: string): string {
+/** `path` with `?signin=<reason>` added, which the sign-in block shows as a plain line. */
+export function withReason(path: string, reason: string): string {
     const url = new URL(sitePath(path), "http://site.invalid");
     url.searchParams.set("signin", reason);
     return `${url.pathname}${url.search}${url.hash}`;

@@ -120,7 +120,8 @@ services:
     depends_on:
       - api
     environment:
-      # Server to server, inside the network. Never leaves the host.
+      # Server to server, inside the network. Never leaves the host. Plain http is fine for reads, but
+      # viewer sign-in (password or social) needs an https CMS_URL, or one on localhost.
       CMS_URL: "http://api:8080"
       SITE_URL: "https://${SITE_DOMAIN}"
       SITE_NAME: ${SITE_NAME:-barakoPress}

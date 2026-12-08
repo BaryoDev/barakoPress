@@ -129,3 +129,14 @@ export function isRewritten(pathname: string): boolean {
     const last = pathname.slice(pathname.lastIndexOf("/") + 1);
     return !last.includes(".");
 }
+
+/**
+ * The page the CMS sends a browser to after a social sign-in, with the one-time code in its query
+ * (`{App:BaseUrl}/auth/social?code=`). The CMS fixes the path, so a site that turned viewer sessions
+ * on and mounted the callback route has to keep the proxy from rewriting it into the tenant tree.
+ */
+export const SOCIAL_CALLBACK_PATH = "/auth/social";
+
+export function isSocialCallback(pathname: string): boolean {
+    return pathname.toLowerCase().replace(/\/+$/, "") === SOCIAL_CALLBACK_PATH;
+}

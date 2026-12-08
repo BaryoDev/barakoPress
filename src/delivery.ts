@@ -1104,6 +1104,21 @@ export async function redirectAt(
     }
 }
 
+/**
+ * What `GET /api/auth/providers?club={tenant}` answers: which social sign-ins the tenant offers,
+ * unchecked (`{ google: true, github: false, ... }`). Read like any other tenant read: the tenant is
+ * in the request, the cache key and the tag, and a kept answer stands in while the CMS is down. It
+ * varies by the `club` query and nothing else, and that is in the path the cache keys on. A change
+ * to a tenant's providers shows when the tenant's tag is next purged or the backstop runs out. A
+ * failed read throws, so the caller decides what no answer means.
+ */
+export async function authProviders(config: PressConfig): Promise<Record<string, unknown> | null> {
+    const tenant = pinnedTenant(config);
+    const query = tenant ? `?${new URLSearchParams({ club: tenant })}` : "";
+    const body = await get<unknown>(config, `/api/auth/providers${query}`);
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
 export type ShareRedeemAnswer =
     | { kind: "valid"; expiresAt: number }
     | { kind: "invalid" }
