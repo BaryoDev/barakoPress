@@ -616,6 +616,21 @@ describe("the sign-in block", () => {
         }
     });
 
+    it("posts the form under a base path of /api, which the login route itself starts with", async () => {
+        vi.stubEnv("BASE_PATH", "/api");
+        const base = cms();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+                new URL(String(input)).pathname === "/api/public/page/home"
+                    ? Response.json({ id: "p1", slug: "home", data: { Title: "Home", Blocks: [{ type: "viewerSignIn", props: { next: "/members" } }] } })
+                    : base(input, init),
+            ),
+        );
+        const out = await html(viewerPage()(args));
+        expect([...out.matchAll(/action="([^"]*)"/g)].map((m) => m[1])).toEqual(["/api/api/viewer/login"]);
+    });
+
     it("shows the generic message for a reason that is not one of ours", async () => {
         for (const error of ["__proto__", "constructor", "toString"]) {
             const base = cms();

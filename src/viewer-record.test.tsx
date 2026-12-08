@@ -289,6 +289,29 @@ describe("a record panel", () => {
         expect(out).not.toContain("The decision was recorded.");
     });
 
+    describe("the form action", () => {
+        const actionOf = async () => {
+            addPage("desk", [panel(), approve]);
+            jar[VIEWER_COOKIE] = ANA_TOKEN;
+            const out = await html(createViewerPage(config)(at("desk", { record: ID })));
+            return [...out.matchAll(/action="([^"]*)"[^>]*data-press="transition-button"/g)].map((m) => m[1]);
+        };
+
+        it("posts to the transition route at the root", async () => {
+            expect(await actionOf()).toEqual(["/api/viewer/transition"]);
+        });
+
+        it("posts under the base path", async () => {
+            vi.stubEnv("BASE_PATH", "/kape-ana");
+            expect(await actionOf()).toEqual(["/kape-ana/api/viewer/transition"]);
+        });
+
+        it("posts under a base path of /api, which the route itself starts with", async () => {
+            vi.stubEnv("BASE_PATH", "/api");
+            expect(await actionOf()).toEqual(["/api/api/viewer/transition"]);
+        });
+    });
+
     it("never puts the token in the page", async () => {
         addPage("desk", [panel(), approve]);
         jar[VIEWER_COOKIE] = ANA_TOKEN;

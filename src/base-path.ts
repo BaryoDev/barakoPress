@@ -31,7 +31,8 @@ export function basePath(): string {
 /**
  * A site path with the prefix in front. Only a path on this site gets one: `/about` becomes
  * `/kape-ana/about`, while `https://elsewhere.test/`, `//cdn.test/x`, `#top`, `?q=1`, `mailto:` and a
- * path already under the prefix come back as they were.
+ * path already under the prefix come back as they were. Use it for a link an author wrote, which may
+ * already carry the prefix.
  */
 export function withBase(path: string, base: string = basePath()): string {
     if (!base || !path.startsWith("/") || path.startsWith("//")) return path;
@@ -43,7 +44,8 @@ export function withBase(path: string, base: string = basePath()): string {
  * A path on this site with the prefix in front, always. `withBase` leaves a path alone when it already
  * starts with the prefix, which is right for a path someone wrote and wrong for one of ours: with
  * `BASE_PATH=/api`, the fixed route `/api/viewer/social` is not under the prefix yet, and `withBase`
- * would take it for a path that is. Use this for a path the code itself builds from fixed parts.
+ * would take it for a path that is. Use it for a route this package serves itself, never for a link
+ * an author wrote.
  */
 export function underBase(path: string, base: string = basePath()): string {
     return `${base}${path}`;

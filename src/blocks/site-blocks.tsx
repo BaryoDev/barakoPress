@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { siteWithBase, underBase, withBase } from "../base-path.js";
+import { siteWithBase, underBase } from "../base-path.js";
 import type { CSSProperties } from "react";
 import { Asset } from "../assets.js";
 import type { PressConfig } from "../config.js";
@@ -206,7 +206,7 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
             const form = (
                 <form
                     method="post"
-                    action={withBase("/api/viewer/login")}
+                    action={underBase("/api/viewer/login")}
                     data-press="viewer-sign-in"
                     style={{ display: "grid", gap: spaceOf(theme, "md"), maxWidth: "24rem" }}
                 >

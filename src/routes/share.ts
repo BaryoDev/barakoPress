@@ -1,5 +1,5 @@
 import type { Labels, PressConfig } from "../config.js";
-import { basePath, cookieName, cookiePath, withBase } from "../base-path.js";
+import { basePath, cookieName, cookiePath, underBase, withBase } from "../base-path.js";
 import { readEnv } from "../env.js";
 import { isLinkPath, openShareLink, redeemShareLink, type PublicContent, type ShareRedeemCaller } from "../delivery.js";
 import { collectionOf, itemRoutePath, productOf } from "../collections.js";
@@ -250,7 +250,8 @@ function html(redeemPath: string, labels: Labels, locale: string): string {
  * that opens in English beats one that answers 500.
  */
 export function createSharePage(base: PressConfig, options: SharePageOptions = {}) {
-    const redeemPath = withBase(options.redeemPath ?? "/api/share/redeem");
+    // The default is this package's own route, so it always goes under the prefix. A path the site gives may already carry it.
+    const redeemPath = options.redeemPath === undefined ? underBase("/api/share/redeem") : withBase(options.redeemPath);
     return async function GET(request: Request): Promise<Response> {
         let config: PressConfig | null = base;
         try {

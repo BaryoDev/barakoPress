@@ -818,6 +818,19 @@ describe("the /_share page", () => {
         expect(html).toContain('name="robots" content="noindex, nofollow"');
     });
 
+    it("posts to the redeem route under the base path, also when the prefix is /api", async () => {
+        vi.stubEnv("BASE_PATH", "/kape-ana");
+        expect(await (await createSharePage(config)(asked("soon.example"))).text()).toContain('form.action = "/kape-ana/api/share/redeem"');
+        vi.stubEnv("BASE_PATH", "/api");
+        expect(await (await createSharePage(config)(asked("soon.example"))).text()).toContain('form.action = "/api/api/share/redeem"');
+    });
+
+    it("leaves a redeem path the site gave alone when it already carries the prefix", async () => {
+        vi.stubEnv("BASE_PATH", "/api");
+        const html = await (await createSharePage(config, { redeemPath: "/api/x/redeem" })(asked("soon.example"))).text();
+        expect(html).toContain('form.action = "/api/x/redeem"');
+    });
+
     it("posts to the redeem route where it is mounted, escaped into the script", async () => {
         const html = await (await createSharePage(config, { redeemPath: "/x/</script>" })(asked("soon.example"))).text();
         expect(html).toContain('form.action = "/x/\\u003c/script>"');
