@@ -605,9 +605,9 @@ The flow, and which cookie goes where:
    names `sites.visitorIpHeader`, the visitor's address goes along as `X-Barako-Visitor-IP`, so the
    CMS can limit the exchange per visitor and not per Press server. Press has no limiter of its own.
 4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and
-   only when its `club` (and the token's `tenant` claim, when it has one) is this site's tenant: the
-   CMS exchange ignores the tenant header, and a visitor can start a sign-in for another tenant at
-   the CMS directly. The session lasts as long as the token, up to a day, like a password session:
+   only when its `club` (and the token's `tenant` claim, when it has one) is this site's tenant: a CMS
+   may ignore the tenant header on the exchange, and a visitor can start a sign-in for another tenant at
+   the CMS directly, so Press checks it and does not rely on the CMS to. The session lasts as long as the token, up to a day, like a password session:
    the CMS issues both for 15 minutes and Press has no refresh. The
    response is a redirect to the return path, which also clears both cookies and carries
    `Referrer-Policy: no-referrer`. Every other redirect the callback makes (no code, a refused
@@ -624,6 +624,10 @@ Once the CMS sets `__Host-social_device`, a script on a sibling host cannot plan
 this host, because a `__Host-` cookie cannot carry a `Domain` and so is only ever set for the host that
 sent it. The limit remains against a CMS release that still sets `social_device`. There a sibling host
 can set a cookie of that name for this host, and Press can only refuse the case where two arrive.
+
+If a CMS is rolled back from the release that sets the prefixed name within ten minutes of a sign-in
+starting, a leftover `__Host-social_device` cookie is forwarded and the older CMS does not know it. The
+visitor is asked to sign in again once.
 
 The code is in the callback URL because the CMS puts it there. It is good for sixty seconds, works
 once and only for the browser that started the sign-in, so a copy from a log opens nothing, but do

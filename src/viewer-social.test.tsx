@@ -490,6 +490,7 @@ describe("the callback without a good sign-in", () => {
         expect(jar[VIEWER_COOKIE]).toBeUndefined();
         expectCleared(cookieNamed(res, SOCIAL_COOKIE), SOCIAL_COOKIE);
         expectCleared(cookieNamed(res, "social_device"), "social_device");
+        expectCleared(cookieNamed(res, "__Host-social_device"), "__Host-social_device");
     };
 
     it.each([["a bad code", "x".repeat(43)], ["a code the CMS has no record of", "unknown0code0".padEnd(43, "0")]])(
@@ -770,6 +771,14 @@ describe("the device cookie under its prefixed name", () => {
             return GOOD();
         };
     };
+    /** A fresh run: the cookie jar, Next's own store, the calls made and the spent codes. */
+    const fresh = () => {
+        jar = {};
+        sets = [];
+        calls = [];
+        spent.clear();
+        real = MutableRequestCookiesAdapter.wrap(new RequestCookies(new Headers()));
+    };
     const callback = async (...pairs: string[]) => {
         const { state } = await begin();
         return createViewerSocialCallbackRoute(on)(
@@ -811,9 +820,7 @@ describe("the device cookie under its prefixed name", () => {
             [`${PREFIXED}=${DEVICE}`, `social_device=${attacker}`],
             [`social_device=${attacker}`, `${PREFIXED}=${DEVICE}`],
         ]) {
-            calls = [];
-            sets = [];
-            spent.clear();
+            fresh();
             readsOnly(`__Host-social_device=${DEVICE}`);
             done(await callback(...pairs));
             expect(exchanges()).toHaveLength(1);
@@ -835,14 +842,29 @@ describe("the device cookie under its prefixed name", () => {
             [`${PREFIXED}=${DEVICE}`, `${PREFIXED}=${attacker}`],
             [`${PREFIXED}=${DEVICE}`, `social_device=${DEVICE}`, `${PREFIXED}=${attacker}`],
         ]) {
-            calls = [];
-            sets = [];
+            fresh();
             refused(await callback(...pairs));
         }
     });
 
     it("does not fall back to the old name when the prefixed cookie is not shaped like the CMS's", async () => {
         refused(await callback(`${PREFIXED}=${"x".repeat(200)}`, `social_device=${DEVICE}`));
+    });
+
+    it("matches the cookie name exactly: lookalike names are never forwarded or trusted", async () => {
+        readsOnly(`social_device=${DEVICE}`);
+        done(await callback("evil__Host-social_device=ATKone", "__Host-social_devices=ATKtwo", "__host-social_device=ATKthree", `social_device=${DEVICE}`));
+        expect(exchanges()).toHaveLength(1);
+        const sent = exchanges()[0].headers.get("cookie") ?? "";
+        expect(sent).toBe(`social_device=${DEVICE}`);
+        expect(sent).not.toContain("ATK");
+    });
+
+    it("refuses a prefixed cookie with an empty value or one holding =, even beside a valid old-name cookie", async () => {
+        for (const bad of [`${PREFIXED}=`, `${PREFIXED}=abc=def`]) {
+            fresh();
+            refused(await callback(bad, `social_device=${DEVICE}`));
+        }
     });
 
     it("clears both names with Max-Age=0, a past Expires, Secure and Path=/, and no Domain, on a good sign-in", async () => {

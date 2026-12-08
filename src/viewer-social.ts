@@ -251,9 +251,9 @@ export async function exchangeCode(config: PressConfig, code: string, device: De
     // The challenge token is dropped unread: there is no step here to finish it at.
     if (body.requiresMfa === true) return { ok: false, reason: "mfa" };
     const token = body.token;
-    // The CMS exchange ignores the tenant header: it answers for the club the sign-in was started with, and
-    // a visitor can start one for another tenant at the CMS directly. Only a token for this site's tenant
-    // becomes this site's session. Kept to this path: the password path asks the CMS for this tenant itself.
+    // A CMS may answer for the club the sign-in was started with and ignore the tenant header, and a visitor
+    // can start a sign-in for another tenant at the CMS directly. So the club is checked here, not left to the
+    // CMS: only a token for this site's tenant becomes this site's session. Kept to this path: the password path asks the CMS for this tenant itself.
     const wanted = stateTenant(config);
     const club = typeof body.club === "string" ? body.club.trim().toLowerCase() : "";
     if (club !== wanted) return { ok: false, reason: "invalid" };
