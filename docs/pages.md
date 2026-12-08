@@ -548,6 +548,11 @@ export const GET = createViewerSocialCallbackRoute(config);
 
 What has to be true:
 
+- `CMS_URL` is https, or http on `localhost`, `127.0.0.1` or `::1`. The code and the token do not go
+  over plain http to another machine, the same rule the password sign-in and every read with a
+  viewer's token already keep. So with the Compose stack's `CMS_URL: "http://api:8080"`, sign-in of
+  either kind answers as unavailable. Reach the API over https from the site, or run both on one
+  machine.
 - barakoCMS 5.5.0 or later with `ExternalAuth:CodeHandoff` set to `true`. Left off, the CMS puts the
   tokens in a URL fragment that no server reads.
 - Press and the API answer on one host. The CMS ties a sign-in to the browser with a cookie named
@@ -602,8 +607,14 @@ The flow, and which cookie goes where:
    the CMS directly. The session lasts as long as the token, up to a day, like a password session:
    the CMS issues both for 15 minutes and Press has no refresh. The
    response is a redirect to the return path, which also clears both cookies and carries
-   `Referrer-Policy: no-referrer`. A bad, used or expired code, a missing cookie, a timeout or a
+   `Referrer-Policy: no-referrer`. Every redirect the callback makes ends in a fragment, empty unless
+   the return path has one, so a fragment the CMS left in the URL is not carried to the next page. A bad, used or expired code, a missing cookie, a timeout or a
    server error is the same redirect with `?signin=social` and no session.
+
+One sign-in at a time per browser. The CMS takes no value from Press to hand back, so the state
+cookie is one slot: a second sign-in started in another tab replaces the first one's return path.
+The first tab still ends signed in as the account that finished, and lands on the page the second one
+was started from.
 
 This flow assumes no hostile sibling subdomain until the CMS's `social_device` cookie carries a
 `__Host-` prefix: a script on a sibling host can set a cookie of that name for this host, and Press can
@@ -619,10 +630,17 @@ cannot ask for a second step yet. The password path has no such step either: an 
 second factor cannot sign in with a password here.
 
 A provider that the visitor cancels, or that the CMS refuses, sends the browser to `/login?fberror=...`
-on the site. Put a sign-in block on a page at `/login` and bind its `error` field to
-`{{query.fberror}}`: a value that is not one of the block's own reasons (`invalid`, `approval`,
-`social`, `mfa`) shows the generic "Could not sign in. Try again." and never the CMS's text. Each of
-those four shows its own fixed line.
+on the site. Press's own routes send a failure back with `?signin=...` to the page the visitor came
+from, and that can be `/login` too. So on the page at `/login`, bind both fields of the sign-in block:
+`error` to `{{query.signin}}` and `providerError` to `{{query.fberror}}`.
+
+```json
+{ "type": "viewerSignIn", "props": { "next": "/members", "error": "{{query.signin}}", "providerError": "{{query.fberror}}" } }
+```
+
+One line shows. `error` wins when both are set. A value that is not one of the block's own reasons
+(`invalid`, `approval`, `social`, `mfa`) shows the generic "Could not sign in. Try again." and never
+the CMS's text, and each of those four shows its own fixed line.
 
 The provider list is read like any other tenant read: it carries the tenant, is cached and tagged
 under it, has the usual timeout, and a failure hides the links. A change to a tenant's providers

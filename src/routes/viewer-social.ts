@@ -51,8 +51,15 @@ const see = (location: string, cookies: string[] = []): Response => {
     return new Response(null, { status: 303, headers });
 };
 
-/** Back to a page of this site. `fragment` is appended as written: the callback uses an empty one to replace the CMS's. */
-const back = (path: string, cookies: string[] = [], fragment = ""): Response => see(`${withBase(path)}${fragment}`, cookies);
+/**
+ * Back to a page of this site. With `dropInherited`, a path that has no fragment of its own gets an empty one,
+ * which replaces any fragment the browser would carry over from the request. A path with a fragment keeps it,
+ * and that one replaces the inherited one just the same. The callback sets it on every redirect it makes.
+ */
+const back = (path: string, cookies: string[] = [], dropInherited = false): Response => {
+    const to = withBase(path);
+    return see(dropInherited && !to.includes("#") ? `${to}#` : to, cookies);
+};
 
 let saidNoSecret = false;
 let saidNoCode = false;
@@ -97,9 +104,9 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         const header = request.headers.get("cookie");
         const states = cookieValues(header, cookieName(SOCIAL_COOKIE));
         // Cookies are touched only when this site set one to clear. A cross-site navigation with none gets no Set-Cookie.
-        const finish = async (path: string, reason: string, fragment = ""): Promise<Response> => {
+        const finish = async (path: string, reason: string): Promise<Response> => {
             if (states.length > 0) await clearSocialCookies();
-            return back(withReason(path, reason), [], fragment);
+            return back(withReason(path, reason), [], true);
         };
 
         let config: PressConfig | null;
@@ -116,13 +123,13 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         const code = new URL(request.url).searchParams.get("code");
         if (!isCode(code)) {
             // With the CMS's `ExternalAuth:CodeHandoff` off, a finished sign-in lands here with its tokens in
-            // the fragment, which no server sees. The empty fragment on this Location replaces it, so the
-            // redirect does not carry the tokens on to the next page and into its history.
+            // the fragment, which no server sees. Every redirect this route makes replaces the fragment (see
+            // `back`), so none of them carries the tokens on to the next page and into its history.
             if (!saidNoCode) {
                 saidNoCode = true;
                 console.warn("viewer sign-in: a social sign-in came back with no code. Is ExternalAuth:CodeHandoff on in the CMS?");
             }
-            return finish(state?.path ?? "/", "social", "#");
+            return finish(state?.path ?? "/", "social");
         }
 
         const device = deviceCookie(header);
@@ -133,6 +140,6 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         const result = await exchangeCode(config, code, device, visitorIp(config, request));
         if (!result.ok) return finish(state.path, result.reason === "mfa" ? "mfa" : "social");
         await clearSocialCookies();
-        return back(state.path);
+        return back(state.path, [], true);
     };
 }

@@ -21,6 +21,9 @@ test.beforeAll(async () => {
         if (path === "/cb") {
             res.writeHead(303, { location: "/done?signin=social#" });
             res.end();
+        } else if (path === "/own") {
+            res.writeHead(303, { location: "/done?signin=social#profile" });
+            res.end();
         } else if (path === "/plain") {
             res.writeHead(303, { location: "/done?signin=social" });
             res.end();
@@ -50,4 +53,11 @@ test("a redirect with an empty fragment leaves none on the page it lands on", as
     expect(await page.evaluate(() => location.hash)).toBe("");
     expect(page.url()).not.toContain("token");
     expect(page.url()).not.toContain("refresh");
+});
+
+test("a redirect that names its own fragment lands on that one, not the one it was asked with", async ({ page }) => {
+    await page.goto(`${base}/own#token=abc&refresh=def`);
+    expect(await page.evaluate(() => location.pathname)).toBe("/done");
+    expect(await page.evaluate(() => location.hash)).toBe("#profile");
+    expect(page.url()).not.toContain("token");
 });

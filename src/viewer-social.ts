@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { cookieName, cookiePath, withBase } from "./base-path.js";
+import { cookieName, cookiePath, underBase } from "./base-path.js";
 import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
 import { authProviders, carriesSecretsSafely, deliveryHeaders, singleIp } from "./delivery.js";
 import { shareSecret } from "./site.js";
@@ -103,10 +103,11 @@ export async function socialProviders(config: PressConfig): Promise<SocialProvid
  * proxy that serves the site also serves the CMS's `/api/auth/` under the same path the site has. At
  * the root of a host that is `/api/auth/`; under `BASE_PATH=/kape-ana` it is `/kape-ana/api/auth/`,
  * which is also where `App:BaseUrl` (with the prefix) makes the CMS send the provider's callback and the
- * return to `/kape-ana/auth/social`. `provider` is one of the fixed keys.
+ * return to `/kape-ana/auth/social`. `provider` is one of the fixed keys. The prefix is added whether or not
+ * the path already begins with it: under `BASE_PATH=/api` the start link is `/api/api/auth/...`.
  */
 export function startPath(provider: SocialProvider, tenant: string | undefined): string {
-    return withBase(`/api/auth/${provider}/start${tenant ? `?${new URLSearchParams({ club: tenant })}` : ""}`);
+    return underBase(`/api/auth/${provider}/start${tenant ? `?${new URLSearchParams({ club: tenant })}` : ""}`);
 }
 
 /*
@@ -220,12 +221,15 @@ export async function exchangeCode(config: PressConfig, code: string, device: st
         console.warn(`viewer sign-in: the CMS answered the social exchange with ${res.status}`);
         return { ok: false, reason: "unavailable" };
     }
-    let body: { token?: unknown; requiresMfa?: unknown; club?: unknown };
+    let parsed: unknown;
     try {
-        body = await res.json();
+        parsed = await res.json();
     } catch {
         return { ok: false, reason: "unavailable" };
     }
+    // A 200 can carry `null`, a number, a string or a list, and none of those has a field to read.
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, reason: "unavailable" };
+    const body = parsed as { token?: unknown; requiresMfa?: unknown; club?: unknown };
     // The challenge token is dropped unread: there is no step here to finish it at.
     if (body.requiresMfa === true) return { ok: false, reason: "mfa" };
     const token = body.token;

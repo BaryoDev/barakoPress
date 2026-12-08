@@ -39,6 +39,16 @@ export function withBase(path: string, base: string = basePath()): string {
     return path === "/" ? `${base}/` : `${base}${path}`;
 }
 
+/**
+ * A path on this site with the prefix in front, always. `withBase` leaves a path alone when it already
+ * starts with the prefix, which is right for a path someone wrote and wrong for one of ours: with
+ * `BASE_PATH=/api`, the fixed route `/api/viewer/social` is not under the prefix yet, and `withBase`
+ * would take it for a path that is. Use this for a path the code itself builds from fixed parts.
+ */
+export function underBase(path: string, base: string = basePath()): string {
+    return `${base}${path}`;
+}
+
 /** `pathname` with the prefix taken off, for comparing a URL's path with a path the router knows. */
 export function withoutBase(pathname: string, base: string = basePath()): string {
     if (!base) return pathname;

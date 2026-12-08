@@ -1,5 +1,8 @@
 const PLACEHOLDER = "http://site.invalid";
 
+/** The longest path kept, as written and again as stored. */
+const MAX_PATH = 512;
+
 /**
  * A path on this site, normalised, or `fallback`. Used wherever an editor or a form field names
  * where to send a visitor. The value is parsed the way a browser would parse it and checked
@@ -8,7 +11,7 @@ const PLACEHOLDER = "http://site.invalid";
  * browser drops or rewrites them.
  */
 export function sitePath(value: unknown, fallback = "/"): string {
-    if (typeof value !== "string" || value.length > 512 || !value.startsWith("/")) return fallback;
+    if (typeof value !== "string" || value.length > MAX_PATH || !value.startsWith("/")) return fallback;
     if (/[\u0000-\u001f\u007f\\]/.test(value)) return fallback;
     let url: URL;
     try {
@@ -38,5 +41,9 @@ export function returnPath(value: unknown, fallback = "/"): string {
         return fallback;
     }
     if (decoded.startsWith("//") || /[\u0000-\u001f\u007f\\]/.test(decoded)) return fallback;
+    // `sitePath` bounds the text as written, and the path it hands back is percent-encoded, so it can be longer:
+    // 60 characters of 界 are 540 once written out. The bound applies to what is kept, so a path the start
+    // route signs is one this function accepts again at the callback, and the state cookie stays small.
+    if (path.length > MAX_PATH) return fallback;
     return path;
 }

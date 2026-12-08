@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { siteWithBase, withBase } from "../base-path.js";
+import { siteWithBase, underBase, withBase } from "../base-path.js";
 import type { CSSProperties } from "react";
 import { Asset } from "../assets.js";
 import type { PressConfig } from "../config.js";
@@ -161,7 +161,7 @@ function siteLogo(config: PressConfig): BlockDefinition {
  * Google, GitHub and Facebook that the CMS lists for the tenant. A CMS that cannot be asked, or lists
  * none, leaves the form as it was.
  */
-type SignInProps = { title?: string; next?: string; error?: string };
+type SignInProps = { title?: string; next?: string; error?: string; providerError?: string };
 
 const SIGN_IN_MESSAGES = new Map([
     ["invalid", "That username or password is not right."],
@@ -181,13 +181,17 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
             { name: "next", kind: "text", label: "Go to after signing in (a path)" },
             // Bind it to {{query.signin}}: the route adds ?signin=invalid when a sign-in fails.
             { name: "error", kind: "text", label: "Why the last attempt failed" },
+            // Bind it to {{query.fberror}} on the page at /login: the CMS sends a cancelled or refused provider there.
+            { name: "providerError", kind: "text", label: "Why the provider sign-in failed" },
         ],
         component: async ({ props, theme }) => {
             if (config.viewerSessions !== true) return null;
             if (await getViewer(config)) return null;
             const providers = await socialProviders(config);
             const next = sitePath(props.next);
-            const problem = props.error ? (SIGN_IN_MESSAGES.get(props.error) ?? "Could not sign in. Try again.") : undefined;
+            // `error` wins when both are set. Either one shows its own fixed line, or the generic one for a value it does not know.
+            const reason = props.error || props.providerError;
+            const problem = reason ? (SIGN_IN_MESSAGES.get(reason) ?? "Could not sign in. Try again.") : undefined;
             const field: CSSProperties = {
                 display: "block",
                 width: "100%",
@@ -234,7 +238,7 @@ function viewerSignIn(config: PressConfig): BlockDefinition {
                         {SOCIAL_PROVIDERS.filter((p) => providers.includes(p.key)).map((p) => (
                             <a
                                 key={p.key}
-                                href={withBase(`/api/viewer/social?${new URLSearchParams({ provider: p.key, next })}`)}
+                                href={underBase(`/api/viewer/social?${new URLSearchParams({ provider: p.key, next })}`)}
                                 style={{ ...field, width: "auto", cursor: "pointer", textAlign: "center", textDecoration: "none" }}
                             >
                                 Continue with {p.label}
