@@ -477,9 +477,9 @@ describe("a gated block on a page drawn per viewer", () => {
         expect(doc).not.toContain('data-block="vault"');
         expect(doc).not.toContain("{{block");
         expect(ascending(doc, "Intro paragraph.", "Closing paragraph.", "Alpha block")).toBe(true);
-        expect(said("1 marker named no block (first: vault)")).toHaveLength(1);
+        expect(said('1 marker named no block (first: "vault")')).toHaveLength(1);
         expect(doc).toBe(await page(PLACED, [alpha], viewer));
-        expect(said("1 marker named no block (first: vault)")).toHaveLength(2);
+        expect(said('1 marker named no block (first: "vault")')).toHaveLength(2);
     });
 
     it("draws its fallback after the view under a fixed type, with no id, and not at its marker", async () => {
@@ -489,7 +489,7 @@ describe("a gated block on a page drawn per viewer", () => {
         expect(count(placed, 'data-block="gateFallback"')).toBe(1);
         expect(count(placed, "Members only")).toBe(1);
         expect(ascending(placed, "Intro paragraph.", "Closing paragraph.", "Members only", "Alpha block")).toBe(true);
-        expect(said("1 marker named no block (first: vip)")).toHaveLength(1);
+        expect(said('1 marker named no block (first: "vip")')).toHaveLength(1);
     });
 
     it("is left out of a shared page, at its marker too", async () => {

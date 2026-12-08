@@ -95,8 +95,10 @@ export async function PageView({
     const prose = <style dangerouslySetInnerHTML={{ __html: proseCss(t, BLOCK_PROSE_CLASS) }} />;
     // A page with only a body still renders it when bare, but without the measure: that is the
     // theme's to set through the prose class, and an inline width is one it could not undo.
+    // Stored blocks stand in for the body even when none is left to draw, so a viewer who is refused
+    // every one of them gets no body a member does not get, and no empty list to tell them apart.
     const content = hasBlocks ? (
-        <BlockList blocks={blocks} theme={t} />
+        blocks.length > 0 && <BlockList blocks={blocks} theme={t} />
     ) : (
         page.body && (
             <div

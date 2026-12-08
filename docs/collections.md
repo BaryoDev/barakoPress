@@ -200,7 +200,8 @@ The console cannot set a block's `id` yet. Until it can, set it through the API 
 `detailBlocks` is a list of blocks stored in the collection's settings. On an entry's page they are drawn instead
 of the built-in view, with `item` bound to the entry, so `{{item.Name}}` is its name and a whole-value
 `{{item.Tags}}` hands a list prop the array. The `blocksField` blocks still follow. A route that passes its own
-`view` keeps it, and if none of the blocks resolve the built-in view is drawn.
+`view` keeps it, and if none of the blocks resolve the built-in view is drawn. A viewer a gate refuses every one of
+them gets the layout with nothing in it, never the built-in view, so the entry's body is not shown in its place.
 
 ```json
 { "detailBlocks": [{ "type": "richText", "props": { "markdown": "Hello {{item.Name}}" } }] }

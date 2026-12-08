@@ -1,7 +1,17 @@
 import { pinnedTenant, type PressConfig } from "../config.js";
 import { withViewerToken } from "../delivery.js";
-import { gateOutcome, getViewer, mintViewerToken } from "../viewer.js";
-import type { BlockDefinition, ResolvedBlock } from "./schema.js";
+import { gateOutcome, getViewer, mintViewerToken, type Viewer } from "../viewer.js";
+import type { BlockDefinition, BlockGate, ResolvedBlock } from "./schema.js";
+
+/**
+ * The signed-in viewer when `gate` admits them, else null. The one place the decision is made: the
+ * check that takes a refused block out of a page and the check the block makes when it draws both
+ * call this, so they cannot disagree.
+ */
+export async function admittedViewer(config: PressConfig, gate: BlockGate): Promise<Viewer | null> {
+    const viewer = await getViewer(config);
+    return viewer && gateOutcome(viewer, { roles: gate.roles }, pinnedTenant(config)) === "allow" ? viewer : null;
+}
 
 /*
  * Gated blocks (barakoPress #7).
@@ -12,17 +22,18 @@ import type { BlockDefinition, ResolvedBlock } from "./schema.js";
  * renders carry a viewer token minted on the server; a block without a gate never gets one. The
  * token is held in this process only and is not in the output.
  *
- * A viewer the gate refuses never reaches the check below on a page drawn through `pageBlocks`:
- * `bindBlocks` takes the block out first, so there is no wrapper to leave behind. The check stays
- * as the last line for a list drawn some other way.
+ * `bindBlocks` takes a refused block out before it is bound when it is given `canSee`, which
+ * `pageBlocks` gives it on every per-viewer page, so there is no wrapper to leave behind. A caller
+ * that binds without `canSee` and draws the result still gets the wrapper, empty or holding the
+ * fallback, from the check below, so that check stays.
  */
 function gated(config: PressConfig, definition: BlockDefinition): BlockDefinition {
     const gate = definition.gate!;
     return {
         ...definition,
         async component(args) {
-            const viewer = await getViewer(config);
-            if (gateOutcome(viewer, { roles: gate.roles }, pinnedTenant(config)) !== "allow" || !viewer) return gate.fallback ?? null;
+            const viewer = await admittedViewer(config, gate);
+            if (!viewer) return gate.fallback ?? null;
             const token = await mintViewerToken(config, viewer);
             const draw = async () => definition.component(args);
             return token ? withViewerToken(token, draw) : draw();

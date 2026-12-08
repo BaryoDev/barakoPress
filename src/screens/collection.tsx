@@ -563,6 +563,7 @@ async function resolveEntryBlocks(
     scope: string,
     perViewer = false,
     sharedIds?: Set<string>,
+    refusal?: { refused: boolean },
 ): Promise<ResolvedBlock[]> {
     const page = { id: item.content.id, slug: item.slug, title: item.title, body: "", blocks: list };
     return pageBlocks(config, page, registryFor(config, blocks ?? createBlockRegistry(config, [], { presets: [] })), {
@@ -570,6 +571,7 @@ async function resolveEntryBlocks(
         perViewer,
         item: itemScope(config, item),
         ...(sharedIds ? { sharedIds } : {}),
+        ...(refusal ? { refusal } : {}),
     });
 }
 
@@ -592,7 +594,15 @@ async function drawEntryBlocks(
     scope: string,
     perViewer = false,
 ): Promise<ReactNode> {
-    return drawBlocks(config, await resolveEntryBlocks(config, item, list, blocks, scope, perViewer));
+    const refusal = { refused: false };
+    const resolved = await resolveEntryBlocks(config, item, list, blocks, scope, perViewer, undefined, refusal);
+    /*
+     * A layout whose blocks were all refused to this viewer is still the author's layout: it draws
+     * nothing, and the entry's own view does not take its place. A list that never had a block to
+     * draw is not that, and still gives way to the built-in view.
+     */
+    if (resolved.length === 0 && refusal.refused) return <></>;
+    return drawBlocks(config, resolved);
 }
 
 /*
@@ -761,6 +771,7 @@ export async function renderCollectionDetail(
 
     const view = options.view ?? ItemView;
     // Blocks that all fail to resolve leave the entry with the built-in view rather than a blank page.
+    // Blocks that a gate refused this viewer are not that: the layout stays and draws nothing.
     const layout = col.detailBlocks && !options.view
         ? await drawEntryBlocks(config, item, col.detailBlocks, options.blocks, "detail-layout", options.perViewer)
         : null;
