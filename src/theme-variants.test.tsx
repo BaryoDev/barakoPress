@@ -9,6 +9,7 @@ import {
     VariantScript,
 } from "./screens/theme-variants.js";
 import {
+    darkVariantFrom,
     DEFAULT_THEME,
     forgetThemeWarnings,
     resolveTheme,
@@ -334,6 +335,22 @@ describe("a dark variant", () => {
         expect(css).not.toContain("--t-fine");
         expect(script).not.toMatch(/x"|<\/script|<script/);
         expect(script).toContain('["dark"]');
+        // The hostile name is not a variant, so the script is the one a theme with no dark variant gets.
+        expect(script).toBe(variantScript({ ...theme, darkVariant: undefined }));
+        expect(script).not.toContain(VARIANT_BASE);
+    });
+
+    it("leaves a hand built theme's unsafe names out of the switch", () => {
+        const hostile = 'x"]{}</style><script>';
+        const theme: PressTheme = {
+            ...darkTheme(),
+            variants: { dark: { pageBg: "#101010" }, [hostile]: { pageBg: "#fff" } },
+        };
+        const html = renderToStaticMarkup(<ThemeVariantSwitch theme={theme} />);
+
+        expect(html).not.toContain("script");
+        expect(html).not.toContain("x&quot;");
+        expect(html.match(/<button/g)).toHaveLength(2);
     });
 
     it("marks the base theme with a value no variant name can have", () => {
@@ -390,5 +407,34 @@ describe("a dark variant", () => {
         expect(page.attribute()).toBeNull();
         expect(page.stored()).toBeNull();
         expect(visit(source, VARIANT_BASE).attribute()).toBeNull();
+    });
+
+    it("drops a dark variant named like something an object inherits", () => {
+        for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+            expect(darkVariantFrom(undefined, { dark: { pageBg: "#101010" } }, name)).toBeUndefined();
+            expect(resolveTheme({ darkVariant: name, variants: DARK }).darkVariant).toBeUndefined();
+        }
+        expect(darkVariantFrom("toString", { dark: { pageBg: "#101010" } }, undefined)).toBeUndefined();
+    });
+
+    it("writes a long name to the log cut at forty characters", () => {
+        resolveTheme({ darkVariant: "n".repeat(100), variants: DARK });
+
+        expect(console.warn).toHaveBeenCalledWith(
+            `theme: darkVariant "${"n".repeat(40)}" is not one of the theme's variants, so it is ignored`,
+        );
+    });
+
+    it("bounds what it remembers of what it said, and says a message again once that is emptied", () => {
+        const say = (name: string) => darkVariantFrom(undefined, { dark: { pageBg: "#101010" } }, name);
+
+        say("first");
+        say("first");
+        expect(console.warn).toHaveBeenCalledTimes(1);
+        // 199 more fill the set to its cap of 200, and the next one empties it before it is added.
+        for (let i = 0; i < 200; i++) say(`other-${i}`);
+        expect(console.warn).toHaveBeenCalledTimes(201);
+        say("first");
+        expect(console.warn).toHaveBeenCalledTimes(202);
     });
 });

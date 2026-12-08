@@ -164,14 +164,26 @@ and a theme holds up to twelve.
 A name is lower case letters, digits and hyphens, starting with a letter. A slot is any of the
 `Colors` slots, checked as `Colors` is. `tokens` is a map of `--t-<name>` values and is checked exactly
 as `Tokens` is, so a name or a value that fails is dropped and the rest are kept. A variant may name
-only tokens. A token a variant leaves out keeps the theme's own value. A site's stylesheet and
-blocks read a changed token through `var(--t-accent)`; a token nothing reads changes nothing.
+only tokens. A token a variant leaves out keeps the theme's own value.
 
-Every variant is written into the stylesheet as `:root[data-theme-variant="<name>"]`, once, so the
-page stays in the shared render cache. A small script in the head sets that attribute from the
-reader's stored choice before the page paints. A control is any element with
-`data-theme-variant-set="<name>"` (empty for the base theme), or `ThemeVariantSwitch`. The attribute
-and the storage key, `press-theme-variant`, are the same as before.
+What follows a variant and what does not. Colour slots follow: the body, the built-in header and the
+footer read them through variables, so a variant that sets `ink` recolours them. A token follows only
+where markup writes `var(--t-<name>)` itself, in a site's stylesheet or its own blocks. A tone whose
+`ink`, `bg` or `edge` names a token, and a recipe that names one, are resolved to the theme's own
+value on the server, so they keep the base value under a variant. When a tone or a recipe names a
+token, override the colour slot it stands for in the variant as well, not only the token. A token
+nothing reads changes nothing.
+
+A name written in a variant, as `DarkVariant` or in `data-theme-variant-set`, has to match the
+variant's own name exactly. Variant names are lower case and are not lower cased on read, so
+`"Dark"` names nothing and is dropped.
+
+Each variant is written into the stylesheet as `:root[data-theme-variant="<name>"]`, once, so the
+page stays in the shared render cache. The dark variant is written a second time, in the media block
+below. A small script in the head sets that attribute from the reader's stored choice before the
+page paints. A control is any element with `data-theme-variant-set="<name>"` (empty for the base
+theme), or `ThemeVariantSwitch`. The attribute and the storage key, `press-theme-variant`, are the
+same as before.
 
 ### Following the system
 
@@ -180,7 +192,9 @@ prefers a dark scheme. The base theme is the light one. A name that is not one o
 variants is dropped and said once in the log, and the configured name stands. Blank leaves it as
 configured. A tenant's `DarkVariant` replaces the configured one.
 
-The stylesheet carries it, so the first paint is right with no script:
+The stylesheet carries it, so a dark system gets the dark variant in the first paint without the
+script (`look/theme-variants.component.pw.ts` reads the computed background in a browser with
+JavaScript off):
 
 ```css
 @media (prefers-color-scheme:dark){:root:not([data-theme-variant]){ /* the dark variant */ }}
@@ -205,6 +219,26 @@ clears the stored choice and removes the attribute.
 `ThemeVariantSwitch` draws the same buttons either way and marks none as selected. On a theme with a
 dark variant, pass `baseLabel` (for example `"Light"`), since the base button now means the light
 theme even on a dark system.
+
+A reader with no stored choice follows the system as soon as a site adds a dark variant. After a
+reader has picked something, the way back to following the system is to clear the site's storage
+(`press-theme-variant`); there is no "follow system" control.
+
+The base marker is part of what a derived site sees. On a theme with a dark variant, a reader who
+picked the base theme has `data-theme-variant="_base"` on the root, so `:root:not([data-theme-variant])`
+no longer means "base" there (it means "picked nothing"), and `[data-theme-variant]` matches the base
+too. For "the base theme, by choice or by default", write
+`:root:not([data-theme-variant]), :root[data-theme-variant="_base"]`. That value is exported as
+`VARIANT_BASE`, so a site's own switch does not need to hardcode it.
+
+`color-scheme` is not set by a variant, so form controls, scrollbars and the default canvas stay
+light under a dark variant. A site can set it in its own CSS, under the variant's attribute and
+inside the same media query:
+
+```css
+:root[data-theme-variant="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme-variant]) { color-scheme: dark; } }
+```
 
 ## Style recipes
 
