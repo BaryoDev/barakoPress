@@ -723,7 +723,9 @@ describe("the sign-in block", () => {
     it("draws a button that goes back, which posts without a code", async () => {
         await passwordStep();
         const out = await html();
-        expect(out).toMatch(/<button[^>]*name="cancel"[^>]*value="1"/);
+        // React does not keep the order the attributes were written in, so each is checked on its own.
+        const cancel = out.match(/<button[^>]*name="cancel"[^>]*>/)?.[0] ?? "";
+        expect(cancel).toMatch(/value="1"/);
         expect(out).toMatch(/formnovalidate/i);
     });
 
