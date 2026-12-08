@@ -271,7 +271,7 @@ describe("the start route", () => {
 });
 
 describe("where the visitor goes after sign-in", () => {
-    const refused = ["//evil.example", "https://evil.example", "/\\evil.example", "/%2f%2fevil.example", "/%2F%2Fevil.example", "/%5cevil.example", "/members\nSet-Cookie: a=b", "/%0d%0aSet-Cookie:a=b", "/" + "a".repeat(600), "/" + "界".repeat(60), "/" + "a".repeat(512), "evil.example", "javascript:alert(1)", "/%zz"];
+    const refused = ["//evil.example", "https://evil.example", "/\\evil.example", "/%2f%2fevil.example", "/%2F%2Fevil.example", "/%5cevil.example", "/members\nSet-Cookie: a=b", "/%0d%0aSet-Cookie:a=b", "/" + "a".repeat(600), "/" + "\u754c".repeat(60), "/" + "a".repeat(512), "evil.example", "javascript:alert(1)", "/%zz"];
 
     it.each(refused.map((v) => [v]))("falls back to / for %j", (value) => {
         expect(returnPath(value)).toBe("/");
@@ -285,8 +285,8 @@ describe("where the visitor goes after sign-in", () => {
     });
 
     it("measures the path the way it is kept, so a path the start signs is one the callback opens", async () => {
-        // 56 of 界 are 504 characters once written out, and 60 are 540: the second is past what either end keeps.
-        const wide = "/" + "界".repeat(56);
+        // 56 three-byte characters are 504 characters once written out, and 60 are 540: the second is past what either end keeps.
+        const wide = "/" + "\u754c".repeat(56);
         const longest = "/" + "a".repeat(511);
         expect(returnPath(wide)).toBe(`/${"%E7%95%8C".repeat(56)}`);
         expect(returnPath(longest)).toBe(longest);

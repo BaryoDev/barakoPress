@@ -42,7 +42,7 @@ export function returnPath(value: unknown, fallback = "/"): string {
     }
     if (decoded.startsWith("//") || /[\u0000-\u001f\u007f\\]/.test(decoded)) return fallback;
     // `sitePath` bounds the text as written, and the path it hands back is percent-encoded, so it can be longer:
-    // 60 characters of 界 are 540 once written out. The bound applies to what is kept, so a path the start
+    // 60 three-byte characters are 540 once written out. The bound applies to what is kept, so a path the start
     // route signs is one this function accepts again at the callback, and the state cookie stays small.
     if (path.length > MAX_PATH) return fallback;
     return path;
