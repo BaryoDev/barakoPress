@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Asset, renderProse } from "./assets.js";
 import { resolveTheme } from "./theme.js";
-import { basePath, cookieName, cookiePath, normalizeBasePath, siteBaseUrl, siteWithBase, withBase, withoutBase } from "./base-path.js";
+import { basePath, cookieName, cookiePath, normalizeBasePath, siteBaseUrl, siteWithBase, underBase, withBase, withoutBase } from "./base-path.js";
 import { defineConfig } from "./config.js";
 import { renderMarkdown } from "./markdown.js";
 import { localPathOf } from "./site.js";
@@ -76,6 +76,31 @@ describe("with BASE_PATH", () => {
         expect(withBase("/kape-ana/about", BASE)).toBe("/kape-ana/about");
         expect(withBase("/kape-ana", BASE)).toBe("/kape-ana");
         expect(withBase("/kape-ana-two/about", BASE)).toBe("/kape-ana/kape-ana-two/about");
+    });
+
+    it("withBase keeps a path that starts with the prefix and underBase never does", () => {
+        // A prefix of /api: the renderer's own /api/viewer/login is not under it yet, but withBase cannot tell.
+        expect(withBase("/api/viewer/login", "/api")).toBe("/api/viewer/login");
+        expect(underBase("/api/viewer/login", "/api")).toBe("/api/api/viewer/login");
+        expect(withBase("/api", "/api")).toBe("/api");
+        expect(underBase("/api", "/api")).toBe("/api/api");
+        expect(withBase("/about", "/api")).toBe("/api/about");
+        expect(underBase("/about", "/api")).toBe("/api/about");
+        // A prefix that is the start of a segment but not a whole segment is not a prefix of that path.
+        expect(withBase("/api/viewer/login", "/a")).toBe("/a/api/viewer/login");
+        expect(underBase("/api/viewer/login", "/a")).toBe("/a/api/viewer/login");
+        expect(withBase("/a/x", "/a")).toBe("/a/x");
+        expect(underBase("/a/x", "/a")).toBe("/a/a/x");
+        // Unset, both leave the path alone.
+        expect(underBase("/api/viewer/login", "")).toBe("/api/viewer/login");
+        expect(withBase("/api/viewer/login", "")).toBe("/api/viewer/login");
+    });
+
+    it("underBase reads the prefix from the environment when none is passed", () => {
+        process.env.BASE_PATH = "/api";
+        expect(underBase("/api/viewer/login")).toBe("/api/api/viewer/login");
+        process.env.BASE_PATH = "/kape-ana";
+        expect(underBase("/api/viewer/login")).toBe("/kape-ana/api/viewer/login");
     });
 
     it("takes the prefix off for comparing against a route", () => {
