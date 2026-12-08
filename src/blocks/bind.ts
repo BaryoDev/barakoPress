@@ -274,6 +274,17 @@ function unnestLinks(blocks: ResolvedBlock[], ctx: BindContext): ResolvedBlock[]
     });
 }
 
+/*
+ * A block that became several, or one, keeps the name the author gave it on each. Only an id the
+ * author set on the entry's own block names anything: a block the author left unnamed hands none
+ * on, so an id inside a preset's body, which any use of that preset would carry, is dropped here.
+ */
+function withName(bound: ResolvedBlock[], id: string | undefined): ResolvedBlock[] {
+    if (id !== undefined) return bound.map((b) => ({ ...b, id }));
+    if (!bound.some((b) => b.id !== undefined)) return bound;
+    return bound.map(({ id: _inherited, ...rest }) => rest);
+}
+
 async function bindList(blocks: ResolvedBlock[], frame: Frame, ctx: BindContext): Promise<ResolvedBlock[]> {
     const out: ResolvedBlock[] = [];
     const counter = frame.inRow ? "rowBlocks" : "blocks";
@@ -284,8 +295,7 @@ async function bindList(blocks: ResolvedBlock[], frame: Frame, ctx: BindContext)
         }
         ctx.budget[counter]--;
         const bound = await bindBlock(block, frame, ctx);
-        // A block that became several, or one, keeps its name on each, so a post body can still place it.
-        out.push(...(block.id === undefined ? bound : bound.map((b) => ({ ...b, id: block.id }))));
+        out.push(...withName(bound, block.id));
     }
     return out;
 }

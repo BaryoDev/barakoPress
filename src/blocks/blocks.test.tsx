@@ -4,6 +4,7 @@ import { defineConfig } from "../config.js";
 import { toPage } from "../cms.js";
 import { bindBlocks } from "./bind.js";
 import { BlockList } from "./render.js";
+import { compilePreset } from "./presets.js";
 import { createBlockRegistry } from "./registry.js";
 import {
     MAX_BLOCKS,
@@ -541,5 +542,32 @@ describe("a block's id", () => {
         );
         const draw = (blocks: typeof bound) => renderToStaticMarkup(<BlockList blocks={blocks} theme={config.theme} />);
         expect(draw(bound)).toBe(draw(plain));
+    });
+});
+
+describe("a block's id through a preset", () => {
+    const config2 = defineConfig({ site: { name: "Test", url: "https://test.example" } });
+    const base = createBlockRegistry(config2);
+    const preset = compilePreset(
+        { type: "pair", label: "Pair", fields: [], blocks: [{ id: "x", type: "richText", props: { markdown: "Inside the preset" } }, { type: "richText", props: { markdown: "Second inside" } }] },
+        base,
+    );
+    const withPreset = createBlockRegistry(config2, [preset]);
+    const ids = async (raw: unknown) =>
+        (await bindBlocks(resolveBlocks(raw, withPreset, { perViewer: false }), { config: config2, registry: withPreset, scopes: {} })).map((b) => b.id);
+
+    it("is not handed to a use of the preset the author left unnamed", async () => {
+        const raw = [{ type: "pair", props: {} }, { id: "x", ...text("Entry block") }];
+        expect(await ids(raw)).toEqual([undefined, undefined, "x"]);
+    });
+
+    it("gives every block a named use expands to the author's id, and not the inner one", async () => {
+        expect(await ids([{ id: "outer", type: "pair", props: {} }])).toEqual(["outer", "outer"]);
+    });
+
+    it("leaves an unnamed use of a preset with no ids as it was", async () => {
+        const plain = createBlockRegistry(config2, [compilePreset({ type: "plain", label: "Plain", fields: [], blocks: [text("One"), text("Two")] }, base)]);
+        const bound = await bindBlocks(resolveBlocks([{ type: "plain", props: {} }], plain, { perViewer: false }), { config: config2, registry: plain, scopes: {} });
+        expect(bound.map((b) => Object.hasOwn(b, "id"))).toEqual([false, false]);
     });
 });

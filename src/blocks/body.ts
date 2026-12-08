@@ -1,11 +1,10 @@
 import { Lexer, type Token } from "marked";
-import { loggable, readMarker } from "./block-id.js";
+import { loggable, readMarker, type Marker } from "./block-id.js";
 
 /*
  * A post body with entry blocks between its paragraphs.
  *
- * A line that is exactly `{{block:ID}}` (up to three spaces before it, anything after it trimmed)
- * asks for the entry's block with that id at that point. This splits the body there. It runs on the
+ * A paragraph line that is exactly `{{block:ID}}` (trimmed) asks for the entry's block with that id at that point. This splits the body there. It runs on the
  * markdown source, before `renderProse`, and hands back text and ids only: the prose pieces still go
  * through the sanitiser one by one, and the blocks are drawn by the caller as React nodes, so no
  * block markup is ever in a string that is rendered as markdown, and no prose reaches the page
@@ -29,62 +28,51 @@ export const MAX_CARRIED_DEFINITIONS = 200;
 const MAX_CARRIED_CHARACTERS = 32_768;
 
 /*
- * A fenced code block is whatever marked's own fence rule matches, because that is what the prose
- * renderer will turn into code: a line that starts a fence is read with this expression, and the
- * whole fence, closing line or the end of the body, is skipped. The expression is marked's, with
- * only its leading `^` taken off and the sticky flag put on so it is tried at one line start
- * without copying the rest of the body. Tilde and backtick fences, the length rule for the closing
- * fence, the up to three spaces of indent and a fence that never closes all come from it.
+ * Where a marker counts is decided by the markdown renderer's own reading of the body, not by this
+ * file scanning lines. The body is lexed once with marked's lexer, the same options `renderProse`
+ * uses, and a marker line is read only inside a top-level paragraph. Every other top-level token
+ * (code, list, quote, table, html, heading, rule, definition) is prose as a whole, so a marker in a
+ * fence, in indented code, in a list item, in a quote, in a table or in an HTML block stays text,
+ * because that is where the renderer puts it. A marker line inside a longer paragraph still splits
+ * it in two.
  *
- * It is built on the first body that holds a marker and not when this module loads: this file is
- * reached from the package entry, and a dependency that changed the shape of its rule must not be
- * able to stop a route from importing. Then the CommonMark rule below is used, and said once.
+ * The tokens' `raw` strings, in order, are the source. That is checked as the offsets are walked:
+ * a token that is not where the walk expects it, or a walk that stops short of the end of the body,
+ * means this version of the lexer reads the source differently from what this relies on, and no
+ * marker is read in that body. The one difference seen in marked 18 is a final list whose raw has
+ * its trailing whitespace changed, which is allowed on the last token only.
  */
-const COMMONMARK_FENCE = String.raw` {0,3}(` + "`{3,}" + String.raw`(?=[^` + "`" + String.raw`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=` + "`" + String.raw`)\1` + "`" + String.raw`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)`;
-
-/** Whether an expression reads a closed fence, a tilde fence and one that never closes the way a fence is read. */
-function readsFences(rule: RegExp): boolean {
-    const at = (text: string) => {
-        rule.lastIndex = 0;
-        return rule.test(text) ? rule.lastIndex : -1;
-    };
-    return at("```\na\n```") === 9 && at("~~~\na\n~~~\nb") === 9 && at("```\na\nb") === 7 && at("```a`\nb") === -1;
+export interface MarkerLine {
+    /** Where the line starts and ends in the body, the end before its line break. */
+    at: number;
+    end: number;
+    marker: Marker;
 }
 
-/** The sticky fence expression for a marked rule's source, or the built-in one, said once, when the source is not one this can use. */
-export function buildFence(source: unknown): RegExp {
-    if (typeof source === "string" && source.startsWith("^")) {
-        try {
-            const rule = new RegExp(source.slice(1), "y");
-            if (readsFences(rule)) return rule;
-        } catch {
-            // Falls through to the built-in rule.
+export function markerLines(text: string, tokens: readonly Pick<Token, "type" | "raw">[], limit = MAX_BODY_BLOCKS + 1): MarkerLine[] | null {
+    const found: MarkerLine[] = [];
+    let offset = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const { type, raw } = tokens[i];
+        let stop = offset + raw.length;
+        if (!text.startsWith(raw, offset)) {
+            const tail = text.slice(offset);
+            if (i !== tokens.length - 1 || tail.trimEnd() !== raw.trimEnd()) return null;
+            stop = text.length;
         }
-    }
-    console.warn("blocks: the markdown renderer's fence rule is not in a shape this version reads, so a built-in rule finds fenced code in post bodies");
-    return new RegExp(COMMONMARK_FENCE, "y");
-}
-
-let fence: RegExp | undefined;
-
-function fenceRule(): RegExp {
-    if (!fence) {
-        let source: unknown;
-        try {
-            source = Lexer.rules.block.gfm.fences.source;
-        } catch {
-            source = undefined;
+        if (type === "paragraph" && found.length < limit) {
+            let at = offset;
+            while (at < stop && found.length < limit) {
+                const newline = text.indexOf("\n", at);
+                const end = newline === -1 || newline >= stop ? stop : newline;
+                const marker = readMarker(text.slice(at, end));
+                if (marker) found.push({ at, end, marker });
+                at = end + 1;
+            }
         }
-        fence = buildFence(source);
+        offset = stop;
     }
-    return fence;
-}
-
-/** A cheap test that a line can open a fence, so the expression runs only where it might match. */
-function opensFence(text: string, start: number, end: number): boolean {
-    let at = start;
-    while (at < end && at - start < 4 && text.charCodeAt(at) === 32) at++;
-    return at - start <= 3 && (text.startsWith("```", at) || text.startsWith("~~~", at));
+    return offset === text.length ? found : null;
 }
 
 /*
@@ -92,7 +80,7 @@ function opensFence(text: string, start: number, end: number): boolean {
  * reads them. A definition in a fenced code block or in the middle of a paragraph is not one, and
  * is not here, because this reads marked's own tokens of the whole body.
  */
-function definitionsOf(text: string): { lines: string[]; dropped: number } {
+function definitionsOf(tokens: readonly Token[]): { lines: string[]; dropped: number } {
     const lines: string[] = [];
     const seen = new Set<string>();
     let dropped = 0;
@@ -113,7 +101,7 @@ function definitionsOf(text: string): { lines: string[]; dropped: number } {
             else if (token.type === "list") for (const item of (token as unknown as { items: { tokens: Token[] }[] }).items) walk(item.tokens);
         }
     };
-    walk(Lexer.lex(text));
+    walk(tokens as Token[]);
     return { lines, dropped };
 }
 
@@ -131,7 +119,12 @@ export interface BodySplit {
 export interface SplitOptions {
     /** Ids that more than one block of the entry carries. The first block has the id; a marker naming one is said. */
     shared?: ReadonlySet<string>;
+    /** Reads the body's top-level tokens. marked's lexer unless a test hands in another. */
+    lex?: (text: string) => Token[];
 }
+
+// The options `renderProse` parses with, so the body is read the way it will be drawn.
+const lexBody = (text: string): Token[] => Lexer.lex(text, { gfm: true, breaks: false });
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
@@ -144,15 +137,31 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
  * drawn twice, which would repeat every element id the block draws. Prose either side of a line
  * taken out is joined back as it was. What was wrong in the body is said in one line, once.
  *
- * Marker lines past MAX_BODY_BLOCKS, and every line in a fenced code block, stay prose. When a
- * marker was taken, each prose piece also starts with the body's link reference definitions, so a
- * link in one piece can be defined in another.
+ * Marker lines past MAX_BODY_BLOCKS, and every line that is not in a top-level paragraph by
+ * marked's reading (see `markerLines`), stay prose. When a marker was taken, each prose piece also
+ * starts with the body's link reference definitions, so a link in one piece can be defined in
+ * another.
  */
 export function splitBody(body: string, known: ReadonlySet<string>, options: SplitOptions = {}): BodySplit {
     // The prose renderer reads line breaks this way, so a CRLF body splits where an LF body does.
     const text = body.replace(/\r\n?/g, "\n");
     const used = new Set<string>();
     if (!text.includes("{{block:")) return { pieces: text.trim() === "" ? [] : [{ prose: text }], used, changed: false };
+
+    const whole = (): BodySplit => ({ pieces: text.trim() === "" ? [] : [{ prose: text }], used, changed: false });
+    let tokens: Token[] = [];
+    let lines: MarkerLine[] | null = null;
+    try {
+        tokens = (options.lex ?? lexBody)(text);
+        lines = markerLines(text, tokens);
+    } catch {
+        lines = null;
+    }
+    if (!lines) {
+        console.warn("blocks: the markdown renderer read a post body in a way this version does not follow, so no block markers were read in it");
+        return whole();
+    }
+    if (lines.length === 0) return whole();
 
     const pieces: BodySplitPiece[] = [];
     let kept: string[] = [];
@@ -172,52 +181,35 @@ export function splitBody(body: string, known: ReadonlySet<string>, options: Spl
         if (prose.trim() !== "") pieces.push({ prose });
     };
 
-    let at = 0;
-    while (at <= text.length) {
-        const newline = text.indexOf("\n", at);
-        const end = newline === -1 ? text.length : newline;
-
-        if (opensFence(text, at, end)) {
-            const rule = fenceRule();
-            rule.lastIndex = at;
-            if (rule.test(text)) {
-                at = rule.lastIndex;
-                continue;
-            }
+    for (const { at, end, marker } of lines) {
+        if (markers >= MAX_BODY_BLOCKS) {
+            capped = true;
+            break;
         }
+        markers++;
+        changed = true;
+        // The line is cut out, with the line break before it, and the prose either side is kept.
+        if (at > from) kept.push(text.slice(from, at - 1));
+        from = end + 1;
 
-        const marker = readMarker(text.slice(at, end));
-        if (marker) {
-            if (markers >= MAX_BODY_BLOCKS) {
-                capped = true;
-                break;
-            }
-            markers++;
-            changed = true;
-            // The line is cut out, with the line break before it, and the prose either side is kept.
-            if (at > from) kept.push(text.slice(from, at - 1));
-            from = end + 1;
-
-            if ("rejected" in marker) {
-                problems.invalid++;
-                note(marker.rejected);
-            } else if (used.has(marker.id)) {
-                problems.repeated++;
+        if ("rejected" in marker) {
+            problems.invalid++;
+            note(marker.rejected);
+        } else if (used.has(marker.id)) {
+            problems.repeated++;
+            note(loggable(marker.id));
+        } else if (!known.has(marker.id)) {
+            problems.unknown++;
+            note(loggable(marker.id));
+        } else {
+            used.add(marker.id);
+            if (options.shared?.has(marker.id)) {
+                problems.shared++;
                 note(loggable(marker.id));
-            } else if (!known.has(marker.id)) {
-                problems.unknown++;
-                note(loggable(marker.id));
-            } else {
-                used.add(marker.id);
-                if (options.shared?.has(marker.id)) {
-                    problems.shared++;
-                    note(loggable(marker.id));
-                }
-                flush();
-                pieces.push({ block: marker.id });
             }
+            flush();
+            pieces.push({ block: marker.id });
         }
-        at = end + 1;
     }
 
     if (from <= text.length) kept.push(text.slice(from));
@@ -225,7 +217,7 @@ export function splitBody(body: string, known: ReadonlySet<string>, options: Spl
 
     let dropped = 0;
     if (changed) {
-        const defined = definitionsOf(text);
+        const defined = definitionsOf(tokens);
         dropped = defined.dropped;
         if (defined.lines.length > 0) {
             const front = `${defined.lines.join("\n")}\n\n`;

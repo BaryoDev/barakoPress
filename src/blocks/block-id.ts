@@ -25,21 +25,15 @@ const CLOSE = "}}";
 
 export type Marker = { id: string } | { rejected: string };
 
-/** The most spaces a marker line may start with. Four, or a tab, is indented code to the prose renderer. */
-export const MAX_MARKER_INDENT = 3;
-
 /**
- * What one line says. Up to three spaces, then `{{block:` and `}}` around text with no brace in it,
- * then any trailing whitespace, is a marker: a valid id names a block, anything else is `rejected`,
- * carrying the text for the log (see `loggable`). Four spaces or more, or a tab, before it makes
- * the line indented code to the prose renderer, so it is `null` and stays prose, and so is any
- * other line, including one with a second marker or more text on it.
+ * What one line says, trimmed. `{{block:` and `}}` around text with no brace in it is a marker: a
+ * valid id names a block, anything else is `rejected`, carrying the text for the log (see
+ * `loggable`). Any other line, including one with a second marker or more text on it, is `null`
+ * and stays prose. Whether the line may be read at all is not decided here: the caller offers only
+ * lines of a paragraph, so a line in code or a list never gets this far.
  */
 export function readMarker(line: string): Marker | null {
-    let at = 0;
-    while (at <= MAX_MARKER_INDENT && line.charCodeAt(at) === 32) at++;
-    if (at > MAX_MARKER_INDENT) return null;
-    const text = line.slice(at).trimEnd();
+    const text = line.trim();
     if (text.length < OPEN.length + CLOSE.length || !text.startsWith(OPEN) || !text.endsWith(CLOSE)) return null;
     const inner = text.slice(OPEN.length, text.length - CLOSE.length);
     if (inner.includes("{") || inner.includes("}")) return null;

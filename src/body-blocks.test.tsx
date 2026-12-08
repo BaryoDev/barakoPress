@@ -219,10 +219,38 @@ describe("a body that places blocks", () => {
         expect(count(doc, `<div style="margin:${gap} 0">`)).toBe(2);
     });
 
-    it("pins what a marker does inside a list: it ends the list", async () => {
+    it("pins what a marker does inside a list: it stays text, and the block follows the view", async () => {
         const doc = await page("- one\n- two\n{{block:alpha}}\n- three", ALPHA_BETA);
-        expect(count(doc, "<ul>")).toBe(2);
-        expect(ascending(doc, "<li>one</li>", "<li>two</li>", "Alpha block", "<li>three</li>")).toBe(true);
+        expect(count(doc, "<ul>")).toBe(1);
+        expect(doc).toContain("{{block:alpha}}");
+        expect(ascending(doc, "<li>one</li>", "{{block:alpha}}", "<li>three</li>", "Alpha block")).toBe(true);
+        expect(count(doc, "Alpha block")).toBe(1);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["a blockquote", "> quoted\n> {{block:alpha}}\n> more"],
+        ["a table", "| a | b |\n|---|---|\n| {{block:alpha}} | 2 |"],
+        ["an HTML block", "<div>\n{{block:alpha}}\n</div>"],
+    ])("leaves a marker in %s as text, and the block follows the view", async (_name, story) => {
+        const doc = await page(`Intro paragraph.\n\n${story}\n\nClosing paragraph.`, ALPHA_BETA);
+        expect(doc).toContain("{{block:alpha}}");
+        expect(ascending(doc, "Closing paragraph.", "Alpha block")).toBe(true);
+        expect(count(doc, "Alpha block")).toBe(1);
+    });
+
+    it("places the block after a list item that opens a fence, and keeps the code example", async () => {
+        const doc = await page("- ```\n  {{block:alpha}}\n  ```\n\nAfter.\n\n{{block:beta}}", ALPHA_BETA);
+        expect(doc).toContain("{{block:alpha}}");
+        expect(ascending(doc, "{{block:alpha}}", "After.", "Beta block", "Alpha block")).toBe(true);
+        expect(count(doc, "Beta block")).toBe(1);
+        expect(count(doc, "Alpha block")).toBe(1);
+    });
+
+    it("still splits a paragraph at a marker line inside it", async () => {
+        const doc = await page("Before the marker.\n{{block:alpha}}\nAfter the marker.", ALPHA_BETA);
+        expect(ascending(doc, "Before the marker.", "Alpha block", "After the marker.")).toBe(true);
+        expect(count(doc, 'class="bp-prose"')).toBe(2);
         expect(count(doc, "Alpha block")).toBe(1);
     });
 

@@ -1,6 +1,6 @@
 import { Lexer, type Token } from "marked";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { MAX_BODY_BLOCKS, MAX_CARRIED_DEFINITIONS, buildFence, splitBody } from "./body.js";
+import { MAX_BODY_BLOCKS, MAX_CARRIED_DEFINITIONS, markerLines, splitBody } from "./body.js";
 
 /*
  * Splitting a post body at its `{{block:ID}}` lines. The text this returns is what `renderProse`
@@ -8,6 +8,25 @@ import { MAX_BODY_BLOCKS, MAX_CARRIED_DEFINITIONS, buildFence, splitBody } from 
  */
 
 const known = (...ids: string[]) => new Set(ids);
+
+/** marked's tree for a body, the way `renderProse` reads it. */
+const tree = (body: string): Token[] => Lexer.lex(body.replace(/\r\n?/g, "\n"), { gfm: true, breaks: false });
+
+type Node = { type: string; text?: string; raw: string; tokens?: Token[]; items?: { tokens: Token[] }[] };
+
+/** Whether any code token, at any depth, holds the text. */
+function inCode(tokens: Token[], needle: string): boolean {
+    return tokens.some((t) => {
+        const node = t as unknown as Node;
+        if (t.type === "code") return (node.text ?? "").includes(needle);
+        return inCode(node.tokens ?? [], needle) || (node.items ?? []).some((item) => inCode(item.tokens, needle));
+    });
+}
+
+/** The lines, trimmed, of the top-level paragraphs. */
+function paragraphLines(tokens: Token[]): string[] {
+    return tokens.filter((t) => t.type === "paragraph").flatMap((t) => (t as unknown as Node).raw.split("\n").map((l) => l.trim()));
+}
 let warn: MockInstance<typeof console.warn>;
 beforeEach(() => {
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -49,35 +68,97 @@ describe("splitBody", () => {
         expect(warn).not.toHaveBeenCalled();
     });
 
-    describe("a marker line that is indented", () => {
-        // Anywhere in marked's tree, so a fence inside a list item counts.
-        const inCode = (body: string, id: string): boolean => {
-            const walk = (tokens: Token[]): boolean =>
-                tokens.some((t) => {
-                    const node = t as unknown as { text?: string; tokens?: Token[]; items?: { tokens: Token[] }[] };
-                    if (t.type === "code") return (node.text ?? "").includes(`{{block:${id}}}`);
-                    return walk(node.tokens ?? []) || (node.items ?? []).some((item) => walk(item.tokens));
-                });
-            return walk(Lexer.lex(body));
-        };
+    describe("where the renderer puts a marker", () => {
+        it("places the block after a list item that opens a fence, and leaves the code example alone", () => {
+            const body = "- ```\n  {{block:alpha}}\n  ```\n\nAfter.\n\n{{block:beta}}";
+            expect(inCode(tree(body), "{{block:alpha}}")).toBe(true);
+            const { pieces, used } = splitBody(body, known("alpha", "beta"));
+            expect([...used]).toEqual(["beta"]);
+            expect(pieces.at(-1)).toEqual({ block: "beta" });
+            expect(JSON.stringify(pieces)).toContain("{{block:alpha}}");
+        });
 
         it.each([
-            ["four spaces", "para\n\n    {{block:x}}\n\nafter"],
-            ["a tab", "para\n\n\t{{block:x}}\n\nafter"],
-            ["a fence in a list item", "- item\n\n    ```\n    {{block:x}}\n    ```"],
-            ["a fence in a numbered item", "1.  item\n\n    ```\n    {{block:x}}\n    ```"],
-        ])("leaves %s as text, where the prose renderer has code", (_name, body) => {
-            expect(inCode(body, "x")).toBe(true);
+            ["indented four spaces", "para\n\n    {{block:x}}\n\nafter"],
+            ["indented by a tab", "para\n\n\t{{block:x}}\n\nafter"],
+            ["in a fence in a list item", "- item\n\n    ```\n    {{block:x}}\n    ```"],
+            ["in a fence in a numbered item", "1.  item\n\n    ```\n    {{block:x}}\n    ```"],
+            ["in a list item", "- one\n- {{block:x}}\n- three"],
+            ["on a list line right after an item", "- one\n{{block:x}}\n- three"],
+            ["in a blockquote", "> quoted\n> {{block:x}}\n> more"],
+            ["after a quote line without a blank line", "> quoted\n{{block:x}}"],
+            ["alone in a table cell line", "| a | b |\n|---|---|\n| {{block:x}} | 2 |"],
+            ["in an HTML block", "<div>\n{{block:x}}\n</div>\n\nafter"],
+            ["in a backtick fence", "```\n{{block:x}}\n```"],
+            ["in a tilde fence", "~~~\n{{block:x}}\n~~~"],
+            ["in a fence that never closes", "text\n\n```\nsome code\n{{block:x}}"],
+            ["in a heading underlined with equals", "{{block:x}}\n==="],
+        ])("leaves a marker %s as text", (_name, body) => {
             const split = splitBody(body, known("x"));
             expect(split).toEqual({ pieces: [{ prose: body }], used: new Set(), changed: false });
             expect(warn).not.toHaveBeenCalled();
         });
 
-        it("takes a marker with exactly three spaces, and not with four", () => {
-            const three = splitBody("para\n\n   {{block:x}}\n\nafter", known("x"));
-            expect(three.used.has("x")).toBe(true);
-            const four = splitBody("para\n\n    {{block:x}}\n\nafter", known("x"));
-            expect(four.used.has("x")).toBe(false);
+        it("takes a marker right after a setext underline, where a paragraph starts", () => {
+            const { pieces, used } = splitBody("Title\n=====\n{{block:x}}\nmore", known("x"));
+            expect([...used]).toEqual(["x"]);
+            expect(pieces[0]).toEqual({ prose: "Title\n=====" });
+            expect(pieces[1]).toEqual({ block: "x" });
+            expect(pieces[2]).toEqual({ prose: "more" });
+        });
+
+        it("splits a paragraph in two at a marker line inside it", () => {
+            const { pieces } = splitBody("text\n{{block:x}}\nmore", known("x"));
+            expect(pieces).toEqual([{ prose: "text" }, { block: "x" }, { prose: "more" }]);
+        });
+
+        it("takes a marker with three spaces, four, or a tab before it when it is inside a paragraph", () => {
+            const { used } = splitBody("para\n   {{block:a}}\n    {{block:b}}\n\t{{block:c}}\nafter", known("a", "b", "c"));
+            expect([...used]).toEqual(["a", "b", "c"]);
+        });
+
+        it("reads a CRLF body as an LF body", () => {
+            const lf = splitBody("```\n{{block:in}}\n```\n\nA.\n\n{{block:out}}", known("in", "out"));
+            const crlf = splitBody("```\r\n{{block:in}}\r\n```\r\n\r\nA.\r\n\r\n{{block:out}}", known("in", "out"));
+            expect(crlf).toEqual(lf);
+            expect([...lf.used]).toEqual(["out"]);
+        });
+
+        it("agrees with marked on generated bodies: what is taken is a paragraph line, never code", () => {
+            let seed = 7;
+            const next = (n: number) => {
+                seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+                return seed % n;
+            };
+            const prefixes = ["", "", "", "  ", "    ", "\t", "- ", "> ", "1. ", "   "];
+            const body = (n: number) => (n % 12 === 0 ? "```" : n % 12 === 1 ? "~~~" : n % 12 === 2 ? "Text." : n % 12 === 3 ? "===" : n % 12 === 4 ? "<div>" : n % 12 === 5 ? "| a | b |" : n % 12 === 6 ? "|---|---|" : n % 12 === 7 ? "[a]: http://x" : n % 12 === 8 ? "" : "Words here");
+            let taken = 0;
+            let notTaken = 0;
+            for (let i = 0; i < 80; i++) {
+                const ids: string[] = [];
+                const lines = Array.from({ length: 3 + next(9) }, () => {
+                    if (next(3) === 0) {
+                        const id = `m${ids.length}`;
+                        ids.push(id);
+                        return prefixes[next(prefixes.length)] + `{{block:${id}}}`;
+                    }
+                    return prefixes[next(prefixes.length)] + body(next(12));
+                });
+                const text = lines.join(next(2) === 0 ? "\n" : "\n\n");
+                const { used } = splitBody(text, new Set(ids));
+                const tokens = tree(text);
+                const standalone = new Set(paragraphLines(tokens));
+                for (const id of ids) {
+                    const line = `{{block:${id}}}`;
+                    expect(used.has(id), `${id} in ${JSON.stringify(text)}`).toBe(standalone.has(line));
+                    if (used.has(id)) {
+                        taken++;
+                        expect(inCode(tokens, line)).toBe(false);
+                    } else notTaken++;
+                }
+            }
+            expect(taken).toBeGreaterThan(20);
+            expect(notTaken).toBeGreaterThan(20);
         });
     });
 
@@ -177,11 +258,8 @@ describe("splitBody", () => {
             "two fences": "```\n{{block:in}}\n```\n\ntext\n\n~~~\n{{block:in}}\n~~~\n\n{{block:out}}",
         };
 
-        const inCode = (body: string) =>
-            Lexer.lex(body).some((t) => t.type === "code" && (t as { text: string }).text.includes("{{block:in}}"));
-
         it.each(Object.entries(bodies))("keeps a marker in a %s as text", (_name, body) => {
-            expect(inCode(body)).toBe(true);
+            expect(inCode(tree(body), "{{block:in}}")).toBe(true);
             const { pieces, used } = splitBody(body, known("in", "out"));
             expect(used.has("in")).toBe(false);
             expect(pieces.some((p) => "block" in p && p.block === "in")).toBe(false);
@@ -191,12 +269,6 @@ describe("splitBody", () => {
         it.each(Object.entries(bodies))("takes the marker after a %s", (_name, body) => {
             const { used } = splitBody(body, known("in", "out"));
             expect(used.has("out")).toBe(body.includes("{{block:out}}"));
-        });
-
-        it("does not read an indented line as the start of a fence", () => {
-            const body = "    ```\n{{block:out}}\n";
-            expect(Lexer.lex(body).some((t) => t.type === "code" && (t as { text: string }).text.includes("{{block:out}}"))).toBe(false);
-            expect(splitBody(body, known("out")).used.has("out")).toBe(true);
         });
     });
 
@@ -280,46 +352,72 @@ describe("splitBody", () => {
         });
     });
 
-    describe("the fence rule", () => {
-        const marked = Lexer.rules.block.gfm.fences.source;
-        const reads = (rule: RegExp, text: string) => {
-            rule.lastIndex = 0;
-            return rule.test(text) ? rule.lastIndex : -1;
-        };
+    describe("when the lexer's tokens do not add up to the body", () => {
+        const text = "One.\n\n{{block:a}}\n\nTwo.\n";
 
-        it("is marked's when its source has the shape this reads, and says nothing", () => {
-            const rule = buildFence(marked);
-            expect(rule.source).toBe(marked.slice(1));
-            expect(rule.flags).toBe("y");
-            expect(warn).not.toHaveBeenCalled();
+        it("reads marker lines of paragraphs, with where they are", () => {
+            const lines = markerLines(text, tree(text));
+            expect(lines).toEqual([{ at: 6, end: 17, marker: { id: "a" } }]);
         });
 
-        it.each([["a source that does not start with ^", "(?:x)"], ["one that is not a regular expression", "^("], ["one that reads no fence", "^nothing"], ["nothing", undefined], ["a value that is not text", 7]])(
-            "falls back to the built-in rule for %s, and says so once",
-            (_name, source) => {
-                const rule = buildFence(source);
-                expect(warn).toHaveBeenCalledTimes(1);
-                expect(rule.flags).toBe("y");
-                // Same answers as marked's rule on the fences this has to find.
-                const sample = ["```\n{{block:in}}\n```", "~~~\n{{block:in}}\n~~~\nafter", "```\nnever closed\n\nmore", "````\n```\n{{block:in}}\n```\n````", "```\n~~~\n```", "   ```\nx\n   ```", "```a`\nb", "    ```\nx\n```", "```\nx\n`````\ny"];
-                for (const text of sample) expect(reads(rule, text)).toBe(reads(buildFence(marked), text));
-            },
-        );
+        it("gives up on tokens that stop short of the end", () => {
+            expect(markerLines(text, [{ type: "paragraph", raw: "One." }])).toBeNull();
+        });
 
-        it("is not built until a body holds a marker", () => {
-            splitBody("No marker here.\n\n```\ncode\n```", known());
+        it("gives up on a token that is not where the walk is", () => {
+            expect(markerLines(text, [{ type: "paragraph", raw: "One." }, { type: "paragraph", raw: "{{block:a}}" }, { type: "space", raw: "\n\nTwo.\n" }])).toBeNull();
+        });
+
+        it("gives up on tokens that run past the end", () => {
+            expect(markerLines("One.", [{ type: "paragraph", raw: "One.\n\nTwo." }])).toBeNull();
+        });
+
+        it("allows the last token to differ from the body by trailing whitespace only", () => {
+            expect(markerLines("{{block:a}}\n\n- x  ", [{ type: "paragraph", raw: "{{block:a}}" }, { type: "space", raw: "\n\n" }, { type: "list", raw: "- x\n" }])).toEqual([
+                { at: 0, end: 11, marker: { id: "a" } },
+            ]);
+            expect(markerLines("{{block:a}}\n\n- x  ", [{ type: "paragraph", raw: "{{block:a}}" }, { type: "space", raw: "\n\n" }, { type: "list", raw: "- y" }])).toBeNull();
+        });
+
+        it("takes no marker in that body and says so once", () => {
+            const split = splitBody(text, known("a"), { lex: () => [{ type: "paragraph", raw: "One." } as Token] });
+            expect(split).toEqual({ pieces: [{ prose: text }], used: new Set(), changed: false });
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(String(warn.mock.calls[0][0])).toContain("no block markers were read");
+        });
+
+        it("does the same when the lexer throws", () => {
+            const split = splitBody(text, known("a"), {
+                lex: () => {
+                    throw new Error("boom");
+                },
+            });
+            expect(split.changed).toBe(false);
+            expect(warn).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not lex a body with no marker", () => {
+            const lex = vi.fn(() => []);
+            splitBody("No marker here.\n\n```\ncode\n```", known(), { lex });
+            expect(lex).not.toHaveBeenCalled();
+        });
+
+        it("reads a final list whose raw lost its trailing whitespace, in marked itself", () => {
+            const body = "{{block:a}}\n\n* ";
+            expect([...splitBody(body, known("a")).used]).toEqual(["a"]);
             expect(warn).not.toHaveBeenCalled();
         });
     });
 
     describe("a large body", () => {
-        it("is read in one pass, fence-like lines and unclosed fences included", () => {
-            const lines = Array.from({ length: 100_000 }, (_, i) => (i % 3 === 0 ? "```x`" : i % 3 === 1 ? "~~~" : "text")).join("\n");
+        it("is lexed once and walked once, with fence-like lines and a long paragraph in it", () => {
+            const lines = Array.from({ length: 50_000 }, (_, i) => (i % 3 === 0 ? "```x`" : i % 3 === 1 ? "~~~" : "text")).join("\n");
+            const lex = vi.fn((text: string) => Lexer.lex(text, { gfm: true, breaks: false }));
+            splitBody(`${lines}\n\n{{block:a}}`, known("a"), { lex });
+            expect(lex).toHaveBeenCalledTimes(1);
             const start = Date.now();
-            splitBody(lines, known());
-            splitBody(`${"text\n".repeat(200_000)}{{block:a}}`, known("a"));
-            splitBody(`{{block:${"a".repeat(1_000_000)}}}`, known());
-            expect(Date.now() - start).toBeLessThan(2000);
+            splitBody(`${"Some words in a paragraph.\n\n".repeat(20_000)}{{block:a}}\n\n${"More words.\n\n".repeat(20_000)}`, known("a"));
+            expect(Date.now() - start).toBeLessThan(3000);
         });
     });
 });

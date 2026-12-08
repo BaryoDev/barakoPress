@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_BLOCK_ID, MAX_MARKER_INDENT, isBlockId, loggable, readMarker } from "./block-id.js";
+import { MAX_BLOCK_ID, isBlockId, loggable, readMarker } from "./block-id.js";
 
 describe("isBlockId", () => {
     it("takes letters, digits, underscore and hyphen, starting with a letter or digit", () => {
@@ -22,12 +22,9 @@ describe("readMarker", () => {
         expect(readMarker("   {{block:intro}}  \t ")).toEqual({ id: "intro" });
     });
 
-    it("takes up to three spaces before the marker, and not four or a tab, which are indented code", () => {
-        expect(readMarker(" ".repeat(MAX_MARKER_INDENT) + "{{block:a}}")).toEqual({ id: "a" });
-        expect(readMarker(" ".repeat(MAX_MARKER_INDENT + 1) + "{{block:a}}")).toBeNull();
-        expect(readMarker("\t{{block:a}}")).toBeNull();
-        expect(readMarker(" \t{{block:a}}")).toBeNull();
-        expect(readMarker("  \u00a0{{block:a}}")).toBeNull();
+    it("trims a line of a paragraph, whatever it starts with", () => {
+        expect(readMarker("    {{block:a}}")).toEqual({ id: "a" });
+        expect(readMarker("\t{{block:a}}\t")).toEqual({ id: "a" });
     });
 
     it("applies the same rule as isBlockId, so what one refuses the other does", () => {

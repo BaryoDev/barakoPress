@@ -160,15 +160,18 @@ then letters, digits, `_` and `-`, up to 64 characters. A block whose `id` is mi
 fit that rule is drawn after the view as before and cannot be placed. If two blocks of the list share an id, the
 first can be placed and the other is drawn after the view; the log says so only when a marker names that id.
 
-A marker line has up to three spaces before it, and any trailing spaces. Four spaces or a tab make it indented code,
-as in any markdown, and it stays text. Anything else on the line leaves it as text: `See {{block:a}}`,
-`{{block:a}} and more` and two markers on one line are all prose, and so is a marker inside a fenced code block
-(backtick or tilde, closed or not).
+A marker is read only on a line of an ordinary paragraph, by the same markdown reader that draws the body. Spaces
+and a tab around it are ignored. Anything else on the line leaves it as text: `See {{block:a}}`,
+`{{block:a}} and more` and two markers on one line are all prose. So is a marker anywhere the renderer does not have
+a paragraph: in a fenced code block (backtick or tilde, closed or not), in indented code, in a list item, in a quote,
+in a table, in an HTML block, or in a heading. A marker there does not end the list, quote or table: `- one`, a
+marker line, `- two` stays one list with the marker shown as text. A marker line in the middle of a paragraph still
+splits it in two, with the block between.
 
-The body is split at the marker and each part is rendered on its own, so a marker belongs between paragraphs. Inside
-a list, a table, a quote or a paragraph it ends that structure: a list written as `- one`, the marker, `- two` comes
-out as two lists with the block between them. Link definitions (`[a]: https://...`) are carried to every part, so a
-link written above a marker and defined below it still links.
+The body is split at the markers and each part is rendered on its own. Link definitions (`[a]: https://...`) are
+carried to every part, so a link written above a marker and defined below it still links. At most 200 definitions
+and 32 KiB of them are carried, the first definition of a name winning, and the log line for the body says how many
+were left out.
 
 A block is drawn once, at the first marker that names it, with the theme's `lg` space above and below. A marker that
 names no block of the entry (a wrong id, a block this reader may not see, an id that is not an id, or a second
@@ -182,9 +185,10 @@ place follow the view in their stored order.
 Where it applies. `createBlogPost` and `createBlogPostPreview` place blocks now, so on a collection that sets
 `blocksField`, a post body line that is exactly `{{block:x}}` is no longer shown as text. The built-in view places
 them for any collection whose `layout` is `"article"`, set `bodyBlocks: false` on `createCollectionDetail` to turn
-that off. No marker is read, and the text is left as it was, on a collection with no `blocksField`, on a list or tree
-layout, on a page whose `detailBlocks` drew in place of the view, and on a `view` of your own unless you set
-`bodyBlocks: true`.
+that off. No marker is read, and the text is left as it was, on a collection with no `blocksField`, on a page whose
+`detailBlocks` drew in place of the view, and on a `view` of your own unless you set `bodyBlocks: true`. The built-in
+view reads markers only on the `"article"` layout, so on a list or tree layout it reads none; a `view` of your own
+with `bodyBlocks: true` places blocks whatever the layout.
 
 **A view that sets `bodyBlocks` must draw `bodyPieces` in place of `item.body`.** It gets them as a prop, and passing
 them to `ArticleView` as `bodyPieces` does it. A block the body places is left out of the blocks drawn after the view,
