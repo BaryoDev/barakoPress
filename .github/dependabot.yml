@@ -20,6 +20,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      # init and analyze must run the same version, so one pull request moves them together.
+      codeql:
+        patterns: ["github/codeql-action*"]
 
   # The compose images are pinned by digest, so this is what moves them to a patched build.
   - package-ecosystem: "docker-compose"
@@ -27,9 +31,18 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # A postgres 16 data volume does not start on a newer major. The major is moved by hand.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # A node change needs the three Dockerfile stages, the derived image example, its test and CI
+      # edited together. The major is moved by hand.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
