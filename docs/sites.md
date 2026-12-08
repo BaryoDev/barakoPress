@@ -87,7 +87,7 @@ The settings are the singleton `site` type from barakoCMS `docs/site-settings.md
 `AnalyticsScript` and `AnalyticsWebsiteId` (see Analytics below),
 `Presets`, `Plugins` (see [Plugin packages](blocks.md#plugin-packages)), and `Mode`, `HoldingPath` and
 `HoldingMessage` (see Holding mode below). `Collections`, `OptionStyles` and `OptionColors` are read as [Collections](collections.md)
-describes. `Variants` are not rendered yet. Every value is checked for shape; one that fails, and any the
+describes. `Variants` and `DarkVariant` are read as [Theme variants](look.md#theme-variants) describes. Every value is checked for shape; one that fails, and any the
 entry leaves out, keeps the configured value, so a half-filled theme renders. A link is a path on the
 site or an absolute http or https URL. Set `Url`: without it the feed and sitemap fall back to the
 host the tenant was found by. A link in `HeaderLinks`, `TopBar` or `FooterColumns` may also carry

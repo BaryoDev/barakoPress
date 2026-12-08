@@ -97,6 +97,7 @@ export type {
     ThemeSpace,
     ThemeText,
     ThemeTone,
+    ThemeVariant,
 } from "./theme.js";
 export { RECIPE_PROPERTIES, RECIPE_PROPERTY_GROUPS, recipeLook, recipeValueOk } from "./recipes.js";
 export type { RecipeLook, StyleRecipe } from "./recipes.js";

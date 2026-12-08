@@ -51,7 +51,16 @@ import { isPluginName } from "./blocks/plugins.js";
 import { presetsFrom } from "./blocks/presets.js";
 import { SPACES, TONES } from "./blocks/tokens.js";
 import { REVEAL_STYLES } from "./blocks/motion.js";
-import { COLOR, FLUID_LENGTH, LENGTH, mergeColors, tokensFrom, tonesFrom, variantsFrom } from "./theme.js";
+import {
+    COLOR,
+    darkVariantFrom,
+    FLUID_LENGTH,
+    LENGTH,
+    mergeColors,
+    tokensFrom,
+    tonesFrom,
+    variantsFrom,
+} from "./theme.js";
 import { RECIPE_NAME, recipesFrom } from "./recipes.js";
 import type {
     PressTheme,
@@ -1377,6 +1386,7 @@ export function applySiteSettings(
     const tones = tonesFrom(config.theme.tones, record(d.Tones), { colors, tokens: named });
     const recipes = recipesFrom(config.theme.recipes, record(d.StyleRecipes));
     const variants = variantsFrom(config.theme.variants, record(d.Variants));
+    const darkVariant = darkVariantFrom(config.theme.darkVariant, variants, d.DarkVariant);
     const theme: PressTheme = {
         colors,
         fonts: face.fonts,
@@ -1390,6 +1400,7 @@ export function applySiteSettings(
         ...(tones ? { tones } : {}),
         ...(recipes ? { recipes } : {}),
         ...(variants ? { variants } : {}),
+        ...(darkVariant ? { darkVariant } : {}),
     };
 
     const { holding: _ignored, robots: _robots, ...rest } = config;

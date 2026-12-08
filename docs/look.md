@@ -147,6 +147,65 @@ byte as it did.
 Read time is derived from the body at 200 words a minute, with fenced code blocks excluded, so there
 is no field to fill in and nothing to keep in sync.
 
+## Theme variants
+
+A variant is a name and what it changes: colour slots, and tokens. `Variants` in the site settings,
+or `theme.variants` in `defineConfig`. A tenant's entry replaces a configured one of the same name,
+and a theme holds up to twelve.
+
+```json
+"Variants": {
+  "dark": { "pageBg": "#101010", "ink": "#F5F5F5", "tokens": { "accent": "#FF8A65", "gutter": "20px" } },
+  "sepia": { "pageBg": "#F4ECD8" }
+},
+"DarkVariant": "dark"
+```
+
+A name is lower case letters, digits and hyphens, starting with a letter. A slot is any of the
+`Colors` slots, checked as `Colors` is. `tokens` is a map of `--t-<name>` values and is checked exactly
+as `Tokens` is, so a name or a value that fails is dropped and the rest are kept. A variant may name
+only tokens. A token a variant leaves out keeps the theme's own value. A site's stylesheet and
+blocks read a changed token through `var(--t-accent)`; a token nothing reads changes nothing.
+
+Every variant is written into the stylesheet as `:root[data-theme-variant="<name>"]`, once, so the
+page stays in the shared render cache. A small script in the head sets that attribute from the
+reader's stored choice before the page paints. A control is any element with
+`data-theme-variant-set="<name>"` (empty for the base theme), or `ThemeVariantSwitch`. The attribute
+and the storage key, `press-theme-variant`, are the same as before.
+
+### Following the system
+
+`DarkVariant` (`darkVariant` in `defineConfig`) names the one variant used when the reader's system
+prefers a dark scheme. The base theme is the light one. A name that is not one of the theme's
+variants is dropped and said once in the log, and the configured name stands. Blank leaves it as
+configured. A tenant's `DarkVariant` replaces the configured one.
+
+The stylesheet carries it, so the first paint is right with no script:
+
+```css
+@media (prefers-color-scheme:dark){:root:not([data-theme-variant]){ /* the dark variant */ }}
+```
+
+What the reader sees, by state:
+
+| The reader | The system | Attribute | The page |
+| --- | --- | --- | --- |
+| picked nothing | light | none | the base theme |
+| picked nothing | dark | none | the dark variant, from the media block |
+| picked a variant | either | the variant's name | that variant |
+| picked the base theme | either | `_base` | the base theme |
+
+Picking a variant always beats the system, because the media block applies only while the attribute
+is absent. Picking the base theme on a theme with a dark variant stores `_base` under the same key
+and sets it on the same attribute, since removing the key would hand a dark system back to the
+dark variant. A variant name cannot start with an underscore, so `_base` is never a variant. A theme
+with no dark variant writes no media block and no marker, and behaves as it did: the base theme
+clears the stored choice and removes the attribute.
+
+`ThemeVariantSwitch` draws the same buttons either way and marks none as selected. On a theme with a
+dark variant, pass `baseLabel` (for example `"Light"`), since the base button now means the light
+theme even on a dark system.
+
 ## Style recipes
 
 A primitive draws itself from tokens, which keeps every page one design and also means a designed
