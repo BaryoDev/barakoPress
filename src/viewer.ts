@@ -13,6 +13,7 @@ import {
     type ViewerReader,
 } from "./delivery.js";
 import { readEnv } from "./env.js";
+import { clearChallengeIfHeld, holdChallenge } from "./viewer-challenge.js";
 
 /*
  * Viewer sessions (barakoPress #7).
@@ -37,9 +38,14 @@ export interface ViewerCredentials {
     password: string;
 }
 
+/**
+ * `"code"` is a correct password for an account that needs a second step: the challenge is held in
+ * its cookie and the visitor is asked for a code. `"mfa"` is the same account on a site with no secret
+ * to seal the challenge with, so the visitor is told to sign in another way.
+ */
 export type SignInResult =
     | { ok: true }
-    | { ok: false; reason: "off" | "invalid" | "approval" | "unavailable" };
+    | { ok: false; reason: "off" | "invalid" | "approval" | "unavailable" | "code" | "mfa" };
 
 export interface Viewer {
     id: string;
@@ -60,7 +66,11 @@ function sessionSeconds(expiry: unknown): number {
     return Math.min(LONGEST_SESSION_SECONDS, Math.floor((at - Date.now()) / 1000));
 }
 
-export async function signIn(config: PressConfig, credentials: ViewerCredentials): Promise<SignInResult> {
+/**
+ * `returnTo` is the page the visitor goes back to once a second step finishes the sign-in. It is
+ * sealed into the challenge cookie, since the code arrives on a later request.
+ */
+export async function signIn(config: PressConfig, credentials: ViewerCredentials, returnTo = "/"): Promise<SignInResult> {
     if (config.viewerSessions !== true) return { ok: false, reason: "off" };
     // A password does not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
@@ -80,11 +90,16 @@ export async function signIn(config: PressConfig, credentials: ViewerCredentials
     if (res.status === 400 || res.status === 401 || res.status === 403) return { ok: false, reason: "invalid" };
     if (!res.ok) return { ok: false, reason: "unavailable" };
 
-    let body: { token?: unknown; expiry?: unknown; requiresDeviceApproval?: unknown };
+    let body: { token?: unknown; expiry?: unknown; requiresDeviceApproval?: unknown; requiresMfa?: unknown; mfaChallengeToken?: unknown };
     try {
         body = await res.json();
     } catch {
         return { ok: false, reason: "unavailable" };
+    }
+    // The password was right and the account has a second step: the CMS issued a challenge and no token.
+    if (body.requiresMfa === true) {
+        const held = await holdChallenge(config, body.mfaChallengeToken, returnTo);
+        return { ok: false, reason: held === "held" ? "code" : held === "off" ? "mfa" : "unavailable" };
     }
     // The password was right but the device is not approved: the CMS issued no token.
     if (body.requiresDeviceApproval === true) return { ok: false, reason: "approval" };
@@ -115,6 +130,7 @@ export async function openSession(token: unknown, expiry: unknown): Promise<bool
     const maxAge = sessionSeconds(expiry);
     if (maxAge <= 0) return false;
     await setViewerCookie(token, maxAge);
+    await clearChallengeIfHeld();
     return true;
 }
 
