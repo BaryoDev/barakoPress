@@ -497,15 +497,21 @@ describe("a block's id", () => {
         expect(Object.hasOwn(block, "id")).toBe(false);
     });
 
-    it("goes to the first block that has it, and the second is drawn unnamed and said once", () => {
+    it("goes to the first block that has it and the others are drawn unnamed, with nothing logged", () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         try {
             const resolved = resolveBlocks([named("a", "one"), named("a", "two"), named("a", "three")], registry, { perViewer: false });
             expect(resolved.map((b) => b.id)).toEqual(["a", undefined, undefined]);
-            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).not.toHaveBeenCalled();
         } finally {
             warn.mockRestore();
         }
+    });
+
+    it("hands back the ids a list repeats, when asked", () => {
+        const sharedIds = new Set<string>();
+        resolveBlocks([named("a"), named("b"), named("a"), named("c")], registry, { perViewer: false, sharedIds });
+        expect([...sharedIds]).toEqual(["a"]);
     });
 
     it("is not taken by a block that does not resolve, so a later one can have it", () => {

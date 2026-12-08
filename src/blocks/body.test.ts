@@ -1,6 +1,6 @@
-import { Lexer } from "marked";
+import { Lexer, type Token } from "marked";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { MAX_BODY_BLOCKS, splitBody } from "./body.js";
+import { MAX_BODY_BLOCKS, MAX_CARRIED_DEFINITIONS, buildFence, splitBody } from "./body.js";
 
 /*
  * Splitting a post body at its `{{block:ID}}` lines. The text this returns is what `renderProse`
@@ -31,7 +31,7 @@ describe("splitBody", () => {
     });
 
     it("takes a marker with whitespace around it", () => {
-        expect(splitBody("A.\n\n \t{{block:a}}  \t\n\nB.", known("a")).pieces.map((p) => ("block" in p ? p.block : "prose"))).toEqual(["prose", "a", "prose"]);
+        expect(splitBody("A.\n\n   {{block:a}}  \t\n\nB.", known("a")).pieces.map((p) => ("block" in p ? p.block : "prose"))).toEqual(["prose", "a", "prose"]);
     });
 
     it("splits a CRLF body where an LF body splits", () => {
@@ -47,6 +47,38 @@ describe("splitBody", () => {
             expect(split).toEqual({ pieces: [{ prose: body }], used: new Set(), changed: false });
         }
         expect(warn).not.toHaveBeenCalled();
+    });
+
+    describe("a marker line that is indented", () => {
+        // Anywhere in marked's tree, so a fence inside a list item counts.
+        const inCode = (body: string, id: string): boolean => {
+            const walk = (tokens: Token[]): boolean =>
+                tokens.some((t) => {
+                    const node = t as unknown as { text?: string; tokens?: Token[]; items?: { tokens: Token[] }[] };
+                    if (t.type === "code") return (node.text ?? "").includes(`{{block:${id}}}`);
+                    return walk(node.tokens ?? []) || (node.items ?? []).some((item) => walk(item.tokens));
+                });
+            return walk(Lexer.lex(body));
+        };
+
+        it.each([
+            ["four spaces", "para\n\n    {{block:x}}\n\nafter"],
+            ["a tab", "para\n\n\t{{block:x}}\n\nafter"],
+            ["a fence in a list item", "- item\n\n    ```\n    {{block:x}}\n    ```"],
+            ["a fence in a numbered item", "1.  item\n\n    ```\n    {{block:x}}\n    ```"],
+        ])("leaves %s as text, where the prose renderer has code", (_name, body) => {
+            expect(inCode(body, "x")).toBe(true);
+            const split = splitBody(body, known("x"));
+            expect(split).toEqual({ pieces: [{ prose: body }], used: new Set(), changed: false });
+            expect(warn).not.toHaveBeenCalled();
+        });
+
+        it("takes a marker with exactly three spaces, and not with four", () => {
+            const three = splitBody("para\n\n   {{block:x}}\n\nafter", known("x"));
+            expect(three.used.has("x")).toBe(true);
+            const four = splitBody("para\n\n    {{block:x}}\n\nafter", known("x"));
+            expect(four.used.has("x")).toBe(false);
+        });
     });
 
     it("returns a body with no marker as one piece, unchanged", () => {
@@ -73,9 +105,25 @@ describe("splitBody", () => {
             expect(warn).toHaveBeenCalledTimes(1);
         });
 
-        it("says so once for each id", () => {
+        it("says so in one line for a body, with the first ids", () => {
             splitBody("{{block:one}}\n\n{{block:two}}\n\n{{block:one}}", known());
-            expect(warn).toHaveBeenCalledTimes(2);
+            expect(warn).toHaveBeenCalledTimes(1);
+            const line = String(warn.mock.calls[0][0]);
+            expect(line).toBe('blocks: in a post body, 3 markers named no block (first: "one", "two")');
+        });
+
+        it("says so once for 120 different ids, naming three, and counts the first hundred", () => {
+            splitBody(Array.from({ length: 120 }, (_, i) => `{{block:u${i}}}`).join("\n\n"), known());
+            expect(warn).toHaveBeenCalledTimes(1);
+            const line = String(warn.mock.calls[0][0]);
+            expect(line).toContain(`${MAX_BODY_BLOCKS} markers named no block`);
+            expect(line).toContain('"u0", "u1", "u2")');
+            expect(line).not.toContain("u3");
+        });
+
+        it("says nothing for a body whose markers all place a block", () => {
+            splitBody("{{block:a}}\n\n{{block:b}}", known("a", "b"));
+            expect(warn).not.toHaveBeenCalled();
         });
     });
 
@@ -85,7 +133,7 @@ describe("splitBody", () => {
             expect(pieces.filter((p) => "block" in p)).toHaveLength(1);
             expect(pieces[1]).toEqual({ block: "a" });
             expect(warn).toHaveBeenCalledTimes(1);
-            expect(warn.mock.calls[0][0]).toContain("more than once");
+            expect(warn.mock.calls[0][0]).toContain("2 markers named a block already placed");
         });
     });
 
@@ -107,7 +155,8 @@ describe("splitBody", () => {
             const { pieces, used } = splitBody("{{block:constructor}}\n\n{{block:toString}}\n\n{{block:hasOwnProperty}}", known("a"));
             expect(pieces).toEqual([]);
             expect(used.size).toBe(0);
-            expect(warn).toHaveBeenCalledTimes(3);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][0]).toContain("3 markers named no block");
         });
     });
 
@@ -163,13 +212,103 @@ describe("splitBody", () => {
             expect(rest).toContain(`{{block:b${MAX_BODY_BLOCKS + 49}}}`);
             expect(rest).not.toContain("{{block:b0}}");
             expect(warn).toHaveBeenCalledTimes(1);
-            expect(warn.mock.calls[0][0]).toContain(String(MAX_BODY_BLOCKS));
+            expect(warn.mock.calls[0][0]).toBe(`blocks: in a post body, the markers after the ${MAX_BODY_BLOCKS}th stayed text`);
         });
 
-        it("counts markers that name no block, so a body of them costs as much as a hundred", () => {
+        it("counts markers that name no block, so a body of them costs as much as a hundred, in one line", () => {
             const body = Array.from({ length: 1000 }, (_, i) => `{{block:u${i}}}`).join("\n");
             splitBody(body, known());
-            expect(warn).toHaveBeenCalledTimes(MAX_BODY_BLOCKS + 1);
+            expect(warn).toHaveBeenCalledTimes(1);
+            const line = String(warn.mock.calls[0][0]);
+            expect(line).toContain(`${MAX_BODY_BLOCKS} markers named no block`);
+            expect(line).toContain(`the markers after the ${MAX_BODY_BLOCKS}th stayed text`);
+        });
+    });
+
+    describe("link reference definitions", () => {
+        it("go in front of every piece when a marker was taken, wherever they are written", () => {
+            const { pieces } = splitBody('See [a] here.\n\n{{block:x}}\n\n[a]: https://example.com/x "T"\n\nAnd [a].', known("x"));
+            const prose = pieces.filter((p) => "prose" in p).map((p) => (p as { prose: string }).prose);
+            expect(prose).toHaveLength(2);
+            for (const text of prose) expect(text.startsWith('[a]: https://example.com/x "T"\n\n')).toBe(true);
+            expect(prose[0]).toContain("See [a] here.");
+        });
+
+        it("leave a piece that already holds one with its own, since the first definition of a name wins", () => {
+            const { pieces } = splitBody("[a]: http://one\n\n{{block:x}}\n\n[a]: http://two\n\nText [a].", known("x"));
+            const last = pieces[pieces.length - 1] as { prose: string };
+            expect(last.prose.startsWith("[a]: http://one\n\n")).toBe(true);
+        });
+
+        it("are read from nested structure too", () => {
+            const { pieces } = splitBody("> [q]: http://q\n\ntext [q]\n\n{{block:x}}\n\n- [l]: http://l", known("x"));
+            const first = pieces[0] as { prose: string };
+            expect(first.prose.startsWith("[q]: http://q\n[l]: http://l\n\n")).toBe(true);
+        });
+
+        it("are not read from a fenced code block or the middle of a paragraph", () => {
+            const body = "```\n[a]: http://fenced\n```\n\ntext\n[b]: http://inside\n\n{{block:x}}\n\nSee [a] and [b].";
+            const last = splitBody(body, known("x")).pieces.at(-1) as { prose: string };
+            expect(last.prose).toBe("\nSee [a] and [b].");
+        });
+
+        it("are left alone in a body with no marker, or none taken", () => {
+            const body = "See [a].\n\n[a]: http://x";
+            expect(splitBody(body, known("x"))).toEqual({ pieces: [{ prose: body }], used: new Set(), changed: false });
+            const fenced = "```\n{{block:x}}\n```\n\n[a]: http://x";
+            expect(splitBody(fenced, known("x")).pieces).toEqual([{ prose: fenced }]);
+        });
+
+        it("are carried up to a limit, and the line says how many were not", () => {
+            const defs = Array.from({ length: MAX_CARRIED_DEFINITIONS + 5 }, (_, i) => `[d${i}]: http://x/${i}`).join("\n\n");
+            const { pieces } = splitBody(`{{block:x}}\n\ntext\n\n${defs}`, known("x"));
+            const text = (pieces.at(-1) as { prose: string }).prose;
+            expect(text.split("\n\n")[0].split("\n")).toHaveLength(MAX_CARRIED_DEFINITIONS);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][0]).toContain("5 link definitions past the limit");
+        });
+    });
+
+    describe("an id that more than one block has", () => {
+        it("is said in the one line when a marker names it, and not otherwise", () => {
+            splitBody("{{block:a}}\n\n{{block:b}}", known("a", "b"), { shared: new Set(["a"]) });
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][0]).toBe('blocks: in a post body, 1 marker named an id that more than one block has, so the first block was placed (first: "a")');
+            warn.mockClear();
+            splitBody("{{block:b}}", known("a", "b"), { shared: new Set(["a"]) });
+            expect(warn).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("the fence rule", () => {
+        const marked = Lexer.rules.block.gfm.fences.source;
+        const reads = (rule: RegExp, text: string) => {
+            rule.lastIndex = 0;
+            return rule.test(text) ? rule.lastIndex : -1;
+        };
+
+        it("is marked's when its source has the shape this reads, and says nothing", () => {
+            const rule = buildFence(marked);
+            expect(rule.source).toBe(marked.slice(1));
+            expect(rule.flags).toBe("y");
+            expect(warn).not.toHaveBeenCalled();
+        });
+
+        it.each([["a source that does not start with ^", "(?:x)"], ["one that is not a regular expression", "^("], ["one that reads no fence", "^nothing"], ["nothing", undefined], ["a value that is not text", 7]])(
+            "falls back to the built-in rule for %s, and says so once",
+            (_name, source) => {
+                const rule = buildFence(source);
+                expect(warn).toHaveBeenCalledTimes(1);
+                expect(rule.flags).toBe("y");
+                // Same answers as marked's rule on the fences this has to find.
+                const sample = ["```\n{{block:in}}\n```", "~~~\n{{block:in}}\n~~~\nafter", "```\nnever closed\n\nmore", "````\n```\n{{block:in}}\n```\n````", "```\n~~~\n```", "   ```\nx\n   ```", "```a`\nb", "    ```\nx\n```", "```\nx\n`````\ny"];
+                for (const text of sample) expect(reads(rule, text)).toBe(reads(buildFence(marked), text));
+            },
+        );
+
+        it("is not built until a body holds a marker", () => {
+            splitBody("No marker here.\n\n```\ncode\n```", known());
+            expect(warn).not.toHaveBeenCalled();
         });
     });
 

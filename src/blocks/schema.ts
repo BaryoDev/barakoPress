@@ -473,6 +473,11 @@ export interface ResolvedBlock {
 export interface ResolveOptions {
     /** Whether blocks marked `perViewer` may render. False wherever the output is shared. */
     perViewer: boolean;
+    /**
+     * Filled with each id that more than one block of the list carries, where the first block keeps it.
+     * Nothing is logged here: a list that repeats an id is only a problem when a post body names it.
+     */
+    sharedIds?: Set<string>;
 }
 
 /*
@@ -521,13 +526,14 @@ export function resolveBlocks(raw: unknown, registry: BlockRegistry, options: Re
 /*
  * The id a block of the list itself may be placed by. A stored id that is not a valid block id, or
  * is not a string, is ignored: the block draws as it always did and cannot be named. The first block
- * with an id keeps it and a later one with the same id is left unnamed and said once, so a name
- * means one block.
+ * with an id keeps it and a later one with the same id is left unnamed, so a name means one block.
+ * The repeat is handed back through `sharedIds` rather than logged, so a site whose stored blocks
+ * already repeat an id hears nothing until a body names it.
  */
-function nameFor(stored: unknown, budget: ResolveBudget): string | undefined {
+function nameFor(stored: unknown, options: ResolveOptions, budget: ResolveBudget): string | undefined {
     if (!isBlockId(stored)) return undefined;
     if (budget.ids.has(stored)) {
-        sayOnce(budget, `blocks: more than one block in a list has the id ${JSON.stringify(stored)}, so only the first can be placed in a post body`);
+        options.sharedIds?.add(stored);
         return undefined;
     }
     budget.ids.add(stored);
@@ -598,7 +604,7 @@ function resolveList(
             delete props[field.name];
         }
 
-        const id = depth === 0 ? nameFor(item.id, budget) : undefined;
+        const id = depth === 0 ? nameFor(item.id, options, budget) : undefined;
         resolved.push({ definition, props, slots, ...(id !== undefined ? { id } : {}) });
     }
     return resolved;

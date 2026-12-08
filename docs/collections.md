@@ -144,7 +144,7 @@ after the entry's own view, so a profile can carry its own composed content. Uns
 
 **Blocks between the paragraphs of a body.** On a collection whose `layout` is `"article"` (the blog's posts are
 one) and that sets `blocksField`, the body can place one of the entry's blocks where it belongs. Write the marker
-alone on its own line, with a blank line either side:
+alone on its own line, with a blank line above and below it, between two paragraphs:
 
 ```markdown
 The harbour levy passed on Tuesday.
@@ -158,17 +158,38 @@ The id is the block's own `id`, a key beside its `type` and `props` in the store
 `{ "id": "levy-chart", "type": "richText", "props": { "markdown": "..." } }`. An id is a letter or digit,
 then letters, digits, `_` and `-`, up to 64 characters. A block whose `id` is missing, is not a string or does not
 fit that rule is drawn after the view as before and cannot be placed. If two blocks of the list share an id, the
-first can be placed and the other is drawn after the view; the log says so once.
+first can be placed and the other is drawn after the view; the log says so only when a marker names that id.
 
-Anything else on the line leaves it as text: `See {{block:a}}`, `{{block:a}} and more` and two markers on one
-line are all prose, and so is a marker inside a fenced code block. A marker may have spaces or tabs around it.
-A block is drawn once, at the first marker that names it. A marker that names no block of the entry (a wrong
-id, a block this viewer may not see, an id that is not an id, or a second marker for a block already placed) draws
-nothing and is said once in the server log. The line is taken out and the paragraphs either side join. A body holds
-at most 100 markers; past that they stay text. A block the body placed is not drawn again after the view. The
-blocks it did not place follow the view in their stored order. A collection with no `blocksField`, a body with no
-marker and a `view` of your own are drawn as they were: a custom `view` that draws the body through `ArticleView`
-sets `bodyBlocks: true` on `createCollectionDetail` and passes the `bodyPieces` it is given on to it.
+A marker line has up to three spaces before it, and any trailing spaces. Four spaces or a tab make it indented code,
+as in any markdown, and it stays text. Anything else on the line leaves it as text: `See {{block:a}}`,
+`{{block:a}} and more` and two markers on one line are all prose, and so is a marker inside a fenced code block
+(backtick or tilde, closed or not).
+
+The body is split at the marker and each part is rendered on its own, so a marker belongs between paragraphs. Inside
+a list, a table, a quote or a paragraph it ends that structure: a list written as `- one`, the marker, `- two` comes
+out as two lists with the block between them. Link definitions (`[a]: https://...`) are carried to every part, so a
+link written above a marker and defined below it still links.
+
+A block is drawn once, at the first marker that names it, with the theme's `lg` space above and below. A marker that
+names no block of the entry (a wrong id, a block this reader may not see, an id that is not an id, or a second
+marker for a block already placed) draws nothing, and the line is taken out and the paragraphs either side join.
+The server log gets one line for the body that says how many markers drew nothing, with the first few ids. On a page
+drawn per viewer, a gated block is still in the list: its marker draws what the block draws after the view for
+a reader the gate refuses, its fallback or an empty wrapper, and none of its content. A body holds at most 100
+markers; past that they stay text. A block the body placed is not drawn again after the view. The blocks it did not
+place follow the view in their stored order.
+
+Where it applies. `createBlogPost` and `createBlogPostPreview` place blocks now, so on a collection that sets
+`blocksField`, a post body line that is exactly `{{block:x}}` is no longer shown as text. The built-in view places
+them for any collection whose `layout` is `"article"`, set `bodyBlocks: false` on `createCollectionDetail` to turn
+that off. No marker is read, and the text is left as it was, on a collection with no `blocksField`, on a list or tree
+layout, on a page whose `detailBlocks` drew in place of the view, and on a `view` of your own unless you set
+`bodyBlocks: true`.
+
+**A view that sets `bodyBlocks` must draw `bodyPieces` in place of `item.body`.** It gets them as a prop, and passing
+them to `ArticleView` as `bodyPieces` does it. A block the body places is left out of the blocks drawn after the view,
+so a view that sets `bodyBlocks` and draws `item.body` itself loses the block and shows the marker text. The engine
+cannot tell. The built-in views are safe: they ignore `bodyBlocks: true` where they do not draw pieces.
 
 The console cannot set a block's `id` yet. Until it can, set it through the API or in an import.
 

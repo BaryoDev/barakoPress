@@ -354,17 +354,14 @@ export function ArticleView({
                     )}
 
                     {bodyPieces ? (
-                        bodyPieces.map((piece, i) =>
-                            "prose" in piece ? (
-                                <div
-                                    key={i}
-                                    className={PROSE_CLASS}
-                                    dangerouslySetInnerHTML={{ __html: renderProse(piece.prose, t) }}
-                                />
-                            ) : (
-                                <Fragment key={i}>{piece.node}</Fragment>
-                            ),
-                        )
+                        bodyPieces.map((piece, i) => {
+                            if (!("prose" in piece)) return <Fragment key={i}>{piece.node}</Fragment>;
+                            // A piece that held only link definitions renders to nothing, and leaves no empty box.
+                            const html = renderProse(piece.prose, t);
+                            return html.trim() === "" ? null : (
+                                <div key={i} className={PROSE_CLASS} dangerouslySetInnerHTML={{ __html: html }} />
+                            );
+                        })
                     ) : (
                         <div
                             className={PROSE_CLASS}

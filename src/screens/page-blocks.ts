@@ -24,10 +24,20 @@ export async function pageBlocks(
     config: PressConfig,
     page: Page,
     registry: BlockRegistry,
-    options: { perViewer?: boolean; searchParams?: SearchParams; scope?: string; item?: Record<string, unknown> } = {},
+    options: {
+        perViewer?: boolean;
+        searchParams?: SearchParams;
+        scope?: string;
+        item?: Record<string, unknown>;
+        /** Filled with each block id the list repeats. See `ResolveOptions.sharedIds`. */
+        sharedIds?: Set<string>;
+    } = {},
 ): Promise<ResolvedBlock[]> {
     if (!Array.isArray(page.blocks) || page.blocks.length === 0) return [];
-    const blocks = resolveBlocks(page.blocks, registry, { perViewer: options.perViewer === true });
+    const blocks = resolveBlocks(page.blocks, registry, {
+        perViewer: options.perViewer === true,
+        ...(options.sharedIds ? { sharedIds: options.sharedIds } : {}),
+    });
     const bound = await bindBlocks(blocks, {
         config,
         registry,

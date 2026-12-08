@@ -38,8 +38,8 @@ vi.mock("next/link", () => ({
 
 const { defineConfig } = await import("./config.js");
 const { forgetCachedReads } = await import("./delivery.js");
-const { createCollectionDetail } = await import("./screens/collection.js");
-const { createBlogPost } = await import("./screens/blog-post.js");
+const { createCollectionDetail, ItemView } = await import("./screens/collection.js");
+const { createBlogPost, createBlogPostPreview } = await import("./screens/blog-post.js");
 const { createBlockRegistry } = await import("./blocks/registry.js");
 const { defineBlock } = await import("./blocks/schema.js");
 
@@ -180,7 +180,7 @@ describe("a body that places blocks", () => {
         expect(count(doc, "Alpha block")).toBe(1);
         expect(ascending(doc, "One.", "Alpha block", "Two.", "Three.", "Beta block")).toBe(true);
         expect(doc).not.toContain("{{block");
-        expect(said("more than once")).toHaveLength(1);
+        expect(said("named a block already placed")).toHaveLength(1);
     });
 
     it("places the first of two blocks that share an id, and draws the second after the view", async () => {
@@ -189,21 +189,79 @@ describe("a body that places blocks", () => {
         expect(count(doc, "First dup")).toBe(1);
         expect(count(doc, "Second dup")).toBe(1);
         expect(said("more than one block")).toHaveLength(1);
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("says nothing about two blocks that share an id when no marker names it", async () => {
+        const doc = await page("One.\n\n{{block:alpha}}\n\nTwo.", [block("First dup", "dup"), block("Second dup", "dup"), block("Alpha block", "alpha")]);
+        expect(count(doc, "Alpha block")).toBe(1);
+        expect(warn).not.toHaveBeenCalled();
     });
 
     it("draws a block named by an id that is not a string after the view, and a marker cannot name it", async () => {
         const doc = await page("One.\n\n{{block:7}}\n\nTwo.", [block("Numbered", 7), block("Alpha block", "alpha")]);
         expect(ascending(doc, "One.", "Two.", "Numbered", "Alpha block")).toBe(true);
         expect(doc).not.toContain("{{block");
-        expect(said("draws nothing")).toHaveLength(1);
+        expect(said("named no block")).toHaveLength(1);
     });
 
     it("reads a marker with whitespace around it, on CRLF lines, and as the first and last line", async () => {
-        const body = "  {{block:alpha}}  \r\n\r\nMiddle paragraph.\r\n\r\n\t{{block:beta}}";
+        const body = "  {{block:alpha}}  \t\r\n\r\nMiddle paragraph.\r\n\r\n   {{block:beta}}";
         const doc = await page(body, ALPHA_BETA);
         expect(ascending(doc, "Alpha block", "Middle paragraph.", "Beta block")).toBe(true);
         expect(count(doc, "Alpha block")).toBe(1);
         expect(count(doc, "Beta block")).toBe(1);
+    });
+
+    it("spaces a placed block from the paragraph above and below it", async () => {
+        const doc = await page(STORY, ALPHA_BETA);
+        const gap = config.theme.space.lg;
+        expect(count(doc, `<div style="margin:${gap} 0">`)).toBe(2);
+    });
+
+    it("pins what a marker does inside a list: it ends the list", async () => {
+        const doc = await page("- one\n- two\n{{block:alpha}}\n- three", ALPHA_BETA);
+        expect(count(doc, "<ul>")).toBe(2);
+        expect(ascending(doc, "<li>one</li>", "<li>two</li>", "Alpha block", "<li>three</li>")).toBe(true);
+        expect(count(doc, "Alpha block")).toBe(1);
+    });
+
+    describe("a link written in another piece", () => {
+        const link = '<a href="https://example.com/x"';
+
+        it("links when it is defined below the marker and used above", async () => {
+            const doc = await page("See [a] here.\n\n{{block:alpha}}\n\n[a]: https://example.com/x", ALPHA_BETA);
+            expect(doc).toContain(link);
+            expect(doc).not.toContain("See [a]");
+            expect(count(doc, 'class="bp-prose"')).toBe(1);
+            expect(ascending(doc, "See", "Alpha block")).toBe(true);
+        });
+
+        it("links when it is defined above the marker and used below", async () => {
+            const doc = await page("[a]: https://example.com/x\n\nIntro.\n\n{{block:alpha}}\n\nSee [a] again.", ALPHA_BETA);
+            expect(doc).toContain(link);
+            expect(doc).not.toContain("See [a]");
+            expect(doc).not.toContain("[a]:");
+        });
+
+        it("does not take a definition written inside a fenced code block", async () => {
+            const doc = await page("```\n[a]: https://fenced.example/x\n```\n\n{{block:alpha}}\n\nSee [a].", ALPHA_BETA);
+            expect(doc).not.toContain('href="https://fenced.example');
+            expect(doc).toContain("See [a].");
+        });
+
+        it("keeps a definition's destination to the same rule as any link", async () => {
+            const doc = await page("See [a].\n\n{{block:alpha}}\n\n[a]: javascript:alert(1)", ALPHA_BETA);
+            expect(doc).not.toContain('href="javascript');
+        });
+
+        it("draws a body with definitions and no marker as it did", async () => {
+            const body = "See [a] here.\n\n[a]: https://example.com/x";
+            const withField = await page(body, undefined);
+            const without = await page(body, undefined, {}, { ...ARTICLE, blocksField: undefined });
+            expect(withField).toBe(without);
+            expect(withField).toContain(link);
+        });
     });
 
     it("hands the pieces to the blog post page, which draws its body through the same view", async () => {
@@ -214,6 +272,19 @@ describe("a body that places blocks", () => {
         const doc = await html(createBlogPost(config)({ params: Promise.resolve({ slug: "piece" }) }));
         expect(ascending(doc, "Intro paragraph.", "Alpha block", "Middle paragraph.", "Beta block", "Closing paragraph.")).toBe(true);
         expect(count(doc, "Beta block")).toBe(1);
+    });
+});
+
+describe("the blog post preview", () => {
+    it("places blocks as the post page does", async () => {
+        served = { key: "post", collection: { ...ARTICLE, type: "post" }, data: { Headline: "A piece", Permalink: "piece", Story: STORY, Blocks: ALPHA_BETA } };
+        forgetCachedReads();
+        requestHeaders = new Headers({ host: HOST });
+        const doc = await html(
+            createBlogPostPreview(config)({ params: Promise.resolve({ slug: "piece" }), searchParams: Promise.resolve({ preview: "tok" }) }),
+        );
+        expect(ascending(doc, "Intro paragraph.", "Alpha block", "Middle paragraph.", "Beta block", "Closing paragraph.")).toBe(true);
+        expect(count(doc, "Alpha block")).toBe(1);
     });
 });
 
@@ -281,6 +352,32 @@ describe("a marker that does not place a block", () => {
         expect(String(warn.mock.calls[0][0]).length).toBeLessThan(250);
     });
 
+    it.each([
+        ["four spaces", "para.\n\n    {{block:alpha}}\n\nafter."],
+        ["a tab", "para.\n\n\t{{block:alpha}}\n\nafter."],
+        ["a fence in a list item", "- item\n\n    ```\n    {{block:alpha}}\n    ```"],
+    ])("leaves a marker indented by %s as code", async (_name, story) => {
+        const doc = await page(story, ALPHA_BETA);
+        expect(doc).toContain("{{block:alpha}}");
+        expect(doc).toContain("<pre><code");
+        expect(count(doc, "Alpha block")).toBe(1);
+        expect(doc.indexOf("Alpha block")).toBeGreaterThan(doc.indexOf("{{block:alpha}}"));
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("takes a marker indented by three spaces", async () => {
+        const doc = await page("para.\n\n   {{block:alpha}}\n\nafter.", ALPHA_BETA);
+        expect(doc).not.toContain("{{block");
+        expect(ascending(doc, "para.", "Alpha block", "after.")).toBe(true);
+    });
+
+    it("says what went wrong in a body in one line, however many markers", async () => {
+        const story = Array.from({ length: 120 }, (_, i) => `{{block:nope${i}}}`).join("\n\n");
+        await page(`Intro.\n\n${story}`, ALPHA_BETA);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toContain("100 markers named no block");
+    });
+
     it("does not let an entry's block named like an object property be found by a body marker it did not name", async () => {
         const doc = await page("One.\n\n{{block:constructor}}\n\nTwo.", [block("Alpha block", "alpha")]);
         expect(doc).not.toContain("{{block");
@@ -307,6 +404,67 @@ describe("a block the viewer may not see", () => {
         const doc = await page(story, withMine, { blocks: registry, perViewer: true });
         expect(ascending(doc, "Intro paragraph.", "Viewer only block", "Middle paragraph.", "Alpha block", "Closing paragraph.")).toBe(true);
         expect(count(doc, "Viewer only block")).toBe(1);
+    });
+});
+
+describe("a gated block on a page drawn per viewer", () => {
+    const vip = defineBlock({
+        type: "vip",
+        label: "Vip",
+        gate: { roles: ["editor"], fallback: <em>Members only</em> },
+        fields: [],
+        component: () => <p>Secret content</p>,
+    });
+    const registry = createBlockRegistry(config, [vip]);
+    const blocks = [{ id: "vip", type: "vip", props: {} }, block("Alpha block", "alpha")];
+    const drawn = (doc: string) => doc.match(/<div data-block="vip"[^>]*>.*?<\/div>/)?.[0];
+
+    it("draws at its marker what it drew after the view, once, and none of its content", async () => {
+        const after = await page("Intro paragraph.\n\nClosing paragraph.", blocks, { blocks: registry, perViewer: true });
+        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", blocks, { blocks: registry, perViewer: true });
+        expect(drawn(after)).toBeDefined();
+        expect(drawn(placed)).toBe(drawn(after));
+        expect(count(placed, 'data-block="vip"')).toBe(1);
+        expect(count(placed, "Members only")).toBe(1);
+        expect(placed).not.toContain("Secret content");
+        expect(ascending(placed, "Intro paragraph.", "Members only", "Closing paragraph.", "Alpha block")).toBe(true);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("is left out of a shared page, at its marker too", async () => {
+        const placed = await page("Intro paragraph.\n\n{{block:vip}}\n\nClosing paragraph.", blocks, { blocks: registry });
+        expect(placed).not.toContain('data-block="vip"');
+        expect(placed).not.toContain("Members only");
+        expect(said('"vip"')).toHaveLength(1);
+    });
+});
+
+describe("where a body cannot place blocks", () => {
+    it("ignores bodyBlocks on the built-in view of a list layout, so no block is lost", async () => {
+        const doc = await page(STORY, ALPHA_BETA, { bodyBlocks: true }, { ...ARTICLE, layout: "list" });
+        expect(doc).toContain("{{block:alpha}}");
+        expect(count(doc, "Alpha block")).toBe(1);
+        expect(count(doc, "Beta block")).toBe(1);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("ignores bodyBlocks on a collection with no layout set", async () => {
+        const { layout: _layout, ...bare } = ARTICLE;
+        const doc = await page(STORY, ALPHA_BETA, { bodyBlocks: true }, bare);
+        expect(count(doc, "Alpha block")).toBe(1);
+    });
+
+    it("lets the built-in view of an article layout opt out", async () => {
+        const doc = await page(STORY, ALPHA_BETA, { bodyBlocks: false });
+        expect(doc).toContain("{{block:alpha}}");
+        expect(ascending(doc, "Closing paragraph.", "Alpha block", "Beta block")).toBe(true);
+    });
+
+    it("ignores bodyBlocks on ItemView passed as the view, on a list layout", async () => {
+        const doc = await page(STORY, ALPHA_BETA, { bodyBlocks: true, view: ItemView }, { ...ARTICLE, layout: "list" });
+        expect(doc).toContain("{{block:alpha}}");
+        expect(count(doc, "Alpha block")).toBe(1);
+        expect(count(doc, "Beta block")).toBe(1);
     });
 });
 

@@ -544,9 +544,11 @@ async function entryBlocks(
     item: Item,
     blocks: BlockRegistry | undefined,
     perViewer?: boolean,
-): Promise<ResolvedBlock[]> {
-    if (!col.blocksField) return [];
-    return resolveEntryBlocks(config, item, item.content.data[col.blocksField], blocks, "detail", perViewer);
+): Promise<{ list: ResolvedBlock[]; shared: Set<string> }> {
+    const shared = new Set<string>();
+    if (!col.blocksField) return { list: [], shared };
+    const list = await resolveEntryBlocks(config, item, item.content.data[col.blocksField], blocks, "detail", perViewer, shared);
+    return { list, shared };
 }
 
 /*
@@ -560,12 +562,14 @@ async function resolveEntryBlocks(
     blocks: BlockRegistry | undefined,
     scope: string,
     perViewer = false,
+    sharedIds?: Set<string>,
 ): Promise<ResolvedBlock[]> {
     const page = { id: item.content.id, slug: item.slug, title: item.title, body: "", blocks: list };
     return pageBlocks(config, page, registryFor(config, blocks ?? createBlockRegistry(config, [], { presets: [] })), {
         scope,
         perViewer,
         item: itemScope(config, item),
+        ...(sharedIds ? { sharedIds } : {}),
     });
 }
 
@@ -594,14 +598,22 @@ async function drawEntryBlocks(
 /*
  * What a body that names blocks becomes: its pieces for the view, and the blocks the body did not
  * place, for after it. The blocks come from the list `entryBlocks` already resolved, so this reads
- * nothing, and they went through the same viewer rules as the ones drawn after the view: a block
- * the viewer may not see is not in the list, so its marker finds nothing and says the same as any
- * unknown id. A body with no marker line, or none the split took out, is not touched.
+ * nothing, and they went through the same viewer rules as the ones drawn after the view. Where the
+ * output is shared, a block the viewer may not see is not in the list, so its marker finds nothing
+ * and is said like any unknown id. Where it is per viewer, a gated block stays in the list and its
+ * gate draws what it draws after the view, its fallback or an empty wrapper, here instead. A body
+ * with no marker line, or none the split took out, is not touched.
+ *
+ * A placed block sits in a wrapper with the theme's `lg` space above and below. The prose styles
+ * give a paragraph a top margin and nothing under it, and zero the first child, so without one the
+ * block would touch the paragraph above and the paragraph below would start flush against it. `lg`
+ * is what separates two blocks of one list.
  */
 function placeBlocks(
     config: PressConfig,
     item: Item,
     own: ResolvedBlock[],
+    shared: ReadonlySet<string>,
 ): { pieces?: BodyPiece[]; rest: ResolvedBlock[] } {
     if (!item.body.includes("{{block:")) return { rest: own };
     const named = new Map<string, ResolvedBlock[]>();
@@ -611,13 +623,17 @@ function placeBlocks(
         if (group) group.push(block);
         else named.set(block.id, [block]);
     }
-    const split = splitBody(item.body, new Set(named.keys()));
+    const split = splitBody(item.body, new Set(named.keys()), { shared });
     if (!split.changed) return { rest: own };
 
     let styled = false;
     const pieces: BodyPiece[] = split.pieces.map((piece) => {
         if ("prose" in piece) return piece;
-        const list = <BlockList blocks={named.get(piece.block)!} theme={config.theme} />;
+        const list = (
+            <div style={{ margin: `${config.theme.space.lg} 0` }}>
+                <BlockList blocks={named.get(piece.block)!} theme={config.theme} />
+            </div>
+        );
         if (styled) return { node: list };
         styled = true;
         return {
@@ -681,10 +697,16 @@ export interface CollectionDetailOptions {
     perViewer?: boolean;
     /**
      * Whether the entry's body may place blocks of the entry's `blocksField` between its paragraphs, on
-     * a line that is exactly `{{block:ID}}`. True means the page's view draws `item.body` through
-     * `ArticleView` and hands `bodyPieces` on to it, as `ItemView` and the blog's post page do. Unset,
-     * it is on for the built-in view of a collection whose `layout` is "article", and off for a `view`
-     * of your own, which would not draw the pieces.
+     * a line that is exactly `{{block:ID}}`.
+     *
+     * Set it on a `view` of your own only if that view draws `bodyPieces` in place of `item.body`, for
+     * example by passing them to `ArticleView`. A block the body places is left out of the blocks drawn
+     * after the view, so a view that sets this and does not draw the pieces loses the block, and the
+     * marker stays in its prose. The engine cannot tell. Unset, a `view` of your own gets no pieces.
+     *
+     * The built-in view places blocks in a collection whose `layout` is "article", unless this is false.
+     * It ignores `true` on any other layout, because it draws no pieces there and would lose the block.
+     * The blog's post page sets it.
      */
     bodyBlocks?: boolean;
     /** Renders the page in place of `ItemView`. It gets no related items unless `related` names them. */
@@ -748,13 +770,17 @@ export async function renderCollectionDetail(
      */
     const related = layout ? undefined : await relatedFor(config, collection, col, item, options);
     const tree = !layout && col.tree ? await collectionTree(config, collection, { product: item.product }) : undefined;
-    const own = await entryBlocks(config, col, item, options.blocks, options.perViewer);
+    const { list: own, shared } = await entryBlocks(config, col, item, options.blocks, options.perViewer);
     /*
      * A collection with no `blocksField` has no blocks to place, so its body is left alone and a marker
      * line in it stays text. A layout of blocks does not draw the body, so there is nowhere to place one.
+     * The built-in view draws pieces only in the article layout, so `bodyBlocks` cannot turn them on
+     * for a list or a tree drawn as a list, where the block would be taken out of the list and drawn
+     * nowhere. A view of your own gets them only when it says it draws them.
      */
-    const placing = Boolean(col.blocksField) && !layout && (options.bodyBlocks ?? (!options.view && col.layout === "article"));
-    const placed = placing ? placeBlocks(config, item, own) : { rest: own };
+    const builtIn = view === ItemView;
+    const wants = builtIn ? col.layout === "article" && options.bodyBlocks !== false : options.bodyBlocks === true;
+    const placed = Boolean(col.blocksField) && !layout && wants ? placeBlocks(config, item, own, shared) : { rest: own };
     return (
         <>
             <StructuredData config={config} content={item.content} />
