@@ -294,7 +294,11 @@ describe("a record panel", () => {
             addPage("desk", [panel(), approve]);
             jar[VIEWER_COOKIE] = ANA_TOKEN;
             const out = await html(createViewerPage(config)(at("desk", { record: ID })));
-            return [...out.matchAll(/action="([^"]*)"[^>]*data-press="transition-button"/g)].map((m) => m[1]);
+            // React writes a form's own attributes (data-press, style) before its action and method, so find the
+            // opening tag first and read the action out of it, whatever the order.
+            const tags = [...out.matchAll(/<form\b[^>]*\bdata-press="transition-button"[^>]*>/g)].map((m) => m[0]);
+            expect(tags).toHaveLength(1);
+            return tags.map((tag) => /\baction="([^"]*)"/.exec(tag)?.[1]);
         };
 
         it("posts to the transition route at the root", async () => {
