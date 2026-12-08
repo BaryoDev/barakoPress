@@ -25,7 +25,8 @@ const BASE = "rgb(250, 250, 252)";
 const DARK = "rgb(16, 16, 16)";
 const SEPIA = "rgb(244, 236, 216)";
 
-const PAGE = `<!doctype html><html><head><style>${themeVariablesCss(theme)}body{margin:0;background:var(--background)}</style>
+const PAGE = `<!doctype html><html><head><style>${themeVariablesCss(theme)}body{margin:0;background:var(--background)}
+:root[data-theme-variant="_base"]{--is-base:yes}@media not (prefers-color-scheme: dark){:root:not([data-theme-variant]){--is-base:yes}}</style>
 <script>${SCRIPT}</script></head><body>
 <button type="button" data-theme-variant-set="">Light</button>
 <button type="button" data-theme-variant-set="dark">Dark</button>
@@ -56,6 +57,9 @@ async function visit(
 }
 
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+/** Whether a rule under the selectors the docs give for "the base theme" applies. */
+const isBase = (page: Page) =>
+    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--is-base").trim() === "yes");
 const attribute = (page: Page) => page.evaluate(() => document.documentElement.getAttribute("data-theme-variant"));
 
 test("nothing stored on a light system is the base theme", async ({ browser }) => {
@@ -63,12 +67,14 @@ test("nothing stored on a light system is the base theme", async ({ browser }) =
 
     expect(await background(page)).toBe(BASE);
     expect(await attribute(page)).toBeNull();
+    expect(await isBase(page)).toBe(true);
 });
 
 test("nothing stored on a dark system is the dark variant, with JavaScript off", async ({ browser }) => {
     const page = await visit(browser, { colorScheme: "dark", javaScriptEnabled: false });
 
     expect(await background(page)).toBe(DARK);
+    expect(await isBase(page)).toBe(false);
 });
 
 test("nothing stored on a dark system is the dark variant with the script run, and follows the system", async ({ browser }) => {
@@ -76,8 +82,10 @@ test("nothing stored on a dark system is the dark variant with the script run, a
 
     expect(await background(page)).toBe(DARK);
     expect(await attribute(page)).toBeNull();
+    expect(await isBase(page)).toBe(false);
     await page.emulateMedia({ colorScheme: "light" });
     expect(await background(page)).toBe(BASE);
+    expect(await isBase(page)).toBe(true);
 });
 
 test("a stored variant wins over the system, on either", async ({ browser }) => {
@@ -86,6 +94,7 @@ test("a stored variant wins over the system, on either", async ({ browser }) => 
 
         expect(await background(page)).toBe(SEPIA);
         expect(await attribute(page)).toBe("sepia");
+        expect(await isBase(page)).toBe(false);
     }
 });
 
@@ -94,6 +103,7 @@ test("the base theme stored on a dark system stays the base theme", async ({ bro
 
     expect(await background(page)).toBe(BASE);
     expect(await attribute(page)).toBe(VARIANT_BASE);
+    expect(await isBase(page)).toBe(true);
 });
 
 test("picking the base theme on a dark system sticks across a reload", async ({ browser }) => {
@@ -102,9 +112,11 @@ test("picking the base theme on a dark system sticks across a reload", async ({ 
 
     await page.getByRole("button", { name: "Light" }).click();
     expect(await background(page)).toBe(BASE);
+    expect(await isBase(page)).toBe(true);
 
     await page.reload();
     expect(await background(page)).toBe(BASE);
+    expect(await isBase(page)).toBe(true);
 
     await page.getByRole("button", { name: "Dark" }).click();
     await page.reload();

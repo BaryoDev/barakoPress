@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toneOf } from "./blocks/tokens.js";
+import { resolveRecipeValue } from "./recipes.js";
 import {
     ThemeVariantSwitch,
     VARIANT_BASE,
@@ -12,6 +14,7 @@ import {
     darkVariantFrom,
     DEFAULT_THEME,
     forgetThemeWarnings,
+    liveTheme,
     resolveTheme,
     themeVariablesCss,
     TONE_NAME,
@@ -436,5 +439,35 @@ describe("a dark variant", () => {
         expect(console.warn).toHaveBeenCalledTimes(201);
         say("first");
         expect(console.warn).toHaveBeenCalledTimes(202);
+    });
+
+    it("has a tone or a recipe that names a colour slot follow a variant", () => {
+        const theme = liveTheme(
+            resolveTheme({
+                tones: { band: { ink: "ink", bg: "pageBg", edge: "hairline" } },
+                variants: { dark: { pageBg: "#101010", ink: "#f5f5f5" } },
+            }),
+        );
+
+        expect(toneOf(theme, "band")).toMatchObject({
+            ink: `var(--bp-c-ink,${DEFAULT_THEME.colors.ink})`,
+            bg: `var(--bp-c-page-bg,${DEFAULT_THEME.colors.pageBg})`,
+        });
+        expect(resolveRecipeValue(theme, "{colors.accent}")).toBe(`var(--bp-c-accent,${DEFAULT_THEME.colors.accent})`);
+    });
+
+    it("keeps the written value for a tone or a recipe that names a token, even one named like a slot", () => {
+        const theme = liveTheme(
+            resolveTheme({
+                tokens: { accent: "#E4572E", brand: "#123456" },
+                tones: { band: { ink: "accent", bg: "brand", edge: "hairline" } },
+                variants: { dark: { accent: "#ff0000", tokens: { accent: "#FF8A65", brand: "#abcdef" } } },
+            }),
+        );
+
+        // The token is looked up before the slot, and both are the written value on the server.
+        expect(toneOf(theme, "band")).toMatchObject({ ink: "#E4572E", bg: "#123456" });
+        expect(resolveRecipeValue(theme, "{accent}")).toBe("#E4572E");
+        expect(resolveRecipeValue(theme, "{brand}")).toBe("#123456");
     });
 });

@@ -166,13 +166,18 @@ A name is lower case letters, digits and hyphens, starting with a letter. A slot
 as `Tokens` is, so a name or a value that fails is dropped and the rest are kept. A variant may name
 only tokens. A token a variant leaves out keeps the theme's own value.
 
-What follows a variant and what does not. Colour slots follow: the body, the built-in header and the
-footer read them through variables, so a variant that sets `ink` recolours them. A token follows only
-where markup writes `var(--t-<name>)` itself, in a site's stylesheet or its own blocks. A tone whose
-`ink`, `bg` or `edge` names a token, and a recipe that names one, are resolved to the theme's own
-value on the server, so they keep the base value under a variant. When a tone or a recipe names a
-token, override the colour slot it stands for in the variant as well, not only the token. A token
-nothing reads changes nothing.
+What follows a variant and what does not. Colour slots follow in the body, the built-in header and
+footer, and the header and footer regions, which are drawn from the slots as variables. In those, a
+tone or a recipe follows when it names a colour slot: a tone's `ink`, `bg` or `edge` set to `ink`, or
+a recipe value written `{colors.accent}`. It does not follow when it names a token. A tone value is
+looked up as a token first and as a slot second, so a token named `accent` hides the slot `accent`
+for every tone that says `accent`, and `{accent}` in a recipe reads the token. Both are resolved on
+the server to the token's written value, so overriding a slot of the same name in the variant
+changes neither. To have a tone or a recipe follow a variant, name a colour slot that no token
+shares. Blocks in a page's own content are drawn from the theme as written, so their tones and
+recipes keep the base values under a variant, whichever they name. A token follows only where markup
+writes `var(--t-<name>)` itself, in a site's stylesheet or its own markup. A token nothing reads
+changes nothing.
 
 A name written in a variant, as `DarkVariant` or in `data-theme-variant-set`, has to match the
 variant's own name exactly. Variant names are lower case and are not lower cased on read, so
@@ -225,10 +230,22 @@ reader has picked something, the way back to following the system is to clear th
 (`press-theme-variant`); there is no "follow system" control.
 
 The base marker is part of what a derived site sees. On a theme with a dark variant, a reader who
-picked the base theme has `data-theme-variant="_base"` on the root, so `:root:not([data-theme-variant])`
-no longer means "base" there (it means "picked nothing"), and `[data-theme-variant]` matches the base
-too. For "the base theme, by choice or by default", write
-`:root:not([data-theme-variant]), :root[data-theme-variant="_base"]`. That value is exported as
+picked the base theme has `data-theme-variant="_base"` on the root, so `[data-theme-variant]` matches
+the base too. And `:root:not([data-theme-variant])` no longer means "base": it also matches a reader
+who picked nothing on a dark system, where the dark variant is what shows. Write the two kinds of
+base apart:
+
+```css
+/* the base theme, picked by the reader */
+:root[data-theme-variant="_base"] { }
+/* the base theme, by default: nothing picked and the system is not dark */
+@media not (prefers-color-scheme: dark) { :root:not([data-theme-variant]) { } }
+```
+
+The media query is the exact complement of the dark variant's, so a reader is in one or the other.
+`not (...)` is the media queries level 4 form, which the browsers Next 16 supports all read. On a
+theme with no dark variant none of this applies: the marker is never set, and
+`:root:not([data-theme-variant])` still means the base theme. The marker value is exported as
 `VARIANT_BASE`, so a site's own switch does not need to hardcode it.
 
 `color-scheme` is not set by a variant, so form controls, scrollbars and the default canvas stay
