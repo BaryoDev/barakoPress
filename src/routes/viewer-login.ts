@@ -2,6 +2,7 @@ import type { PressConfig } from "../config.js";
 import { withBase } from "../base-path.js";
 import { resolveSite } from "../site.js";
 import { signIn } from "../viewer.js";
+import { visitorHeaders } from "../viewer-visitor.js";
 import { sitePath } from "../site-path.js";
 import { sameOrigin } from "./share.js";
 import { isSecondStep, takeSecondStep } from "./viewer-second-step.js";
@@ -69,7 +70,7 @@ export function createViewerLoginRoute(base: PressConfig) {
         const form = isForm(request);
         const body = await readBody(request);
         if (body && isSecondStep(body)) {
-            const step = await takeSecondStep(config, request.headers.get("cookie"), body);
+            const step = await takeSecondStep(config, request.headers.get("cookie"), body, visitorHeaders(config, request));
             if (form) return see(step.outcome === "signedIn" || step.outcome === "cancelled" ? step.path : withReason(step.path, "verify"));
             if (step.outcome === "signedIn") return reply(200, { signedIn: true });
             if (step.outcome === "cancelled") return reply(200, { cancelled: true });
@@ -77,7 +78,7 @@ export function createViewerLoginRoute(base: PressConfig) {
         }
         const credentials = credentialsOf(body);
         if (!credentials) return form ? see(withReason("/", "invalid")) : reply(400, { error: "bad request" });
-        const result = await signIn(config, { username: credentials.username, password: credentials.password }, credentials.next);
+        const result = await signIn(config, { username: credentials.username, password: credentials.password }, credentials.next, visitorHeaders(config, request));
         if (form) return see(result.ok ? credentials.next : withReason(credentials.next, result.reason));
         if (result.ok) return reply(200, { signedIn: true });
         if (result.reason === "code") return reply(202, { signedIn: false, step: "code" });

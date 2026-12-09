@@ -18,7 +18,8 @@ import {
     startPath,
     stateTenant,
 } from "../viewer-social.js";
-import { cookieHeader, sameOrigin, visitorIp } from "./share.js";
+import { cookieHeader, sameOrigin } from "./share.js";
+import { visitorHeaders } from "../viewer-visitor.js";
 import { withReason } from "./viewer-login.js";
 
 /*
@@ -139,7 +140,7 @@ export function createViewerSocialCallbackRoute(base: PressConfig) {
         // would refuse the code anyway. Neither asks the CMS.
         if (!state || !device) return finish(state?.path ?? "/", "social");
 
-        const result = await exchangeCode(config, code, device, visitorIp(config, request), state.path);
+        const result = await exchangeCode(config, code, device, visitorHeaders(config, request), state.path);
         // "code" and "mfa" are told apart from a refusal: the first leads to the code screen, the second says this site cannot take one.
         if (!result.ok) return finish(state.path, result.reason === "mfa" || result.reason === "code" ? result.reason : "social");
         await clearSocialCookies();

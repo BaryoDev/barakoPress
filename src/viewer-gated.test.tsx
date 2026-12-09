@@ -63,6 +63,7 @@ const ME = { userId: "u-1", username: "ana", tenant: "t", roles: [{ id: "r", nam
 
 interface Call {
     path: string;
+    headers: Headers;
     viewerToken: string | null;
     cache: string | undefined;
 }
@@ -73,7 +74,7 @@ function cms() {
     return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(String(input));
         const headers = new Headers(init?.headers);
-        calls.push({ path: url.pathname, viewerToken: headers.get("x-viewer-token"), cache: init?.cache });
+        calls.push({ path: url.pathname, headers, viewerToken: headers.get("x-viewer-token"), cache: init?.cache });
         if (url.pathname === "/api/me") {
             return headers.get("authorization") === `Bearer ${SESSION}` ? Response.json(me) : new Response("", { status: 401 });
         }
@@ -221,7 +222,7 @@ describe("a gated block inside a preset", () => {
             "fetch",
             vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
                 if (new URL(String(input)).pathname === "/api/public/page/band") {
-                    calls.push({ path: "/api/public/page/band", viewerToken: null, cache: init?.cache });
+                    calls.push({ path: "/api/public/page/band", headers: new Headers(init?.headers), viewerToken: null, cache: init?.cache });
                     return Response.json({ id: "p2", slug: "band", data: { Title: "Band", Blocks: [{ type: "guardedBand", props: {} }] } });
                 }
                 return base(input, init);
@@ -448,7 +449,7 @@ describe("a gated block on an entry's page", () => {
             "fetch",
             vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
                 new URL(String(input)).pathname === "/api/public/piece/piece"
-                    ? (calls.push({ path: "/api/public/piece/piece", viewerToken: null, cache: init?.cache }),
+                    ? (calls.push({ path: "/api/public/piece/piece", headers: new Headers(init?.headers), viewerToken: null, cache: init?.cache }),
                       Response.json({ id: "p1", slug: "piece", data: { Headline: "A piece", Permalink: "piece", Story: story, Blocks: blocks } }))
                     : base(input, init),
             ),
@@ -747,5 +748,54 @@ describe("posting the sign-in form", () => {
         const res = await createViewerLoginRoute(on)(form({ username: "ana", password: "pw" }, { "sec-fetch-site": "cross-site" }));
         expect(res.status).toBe(403);
         expect(sets).toHaveLength(0);
+    });
+});
+
+describe("who is signing in", () => {
+    const RENDERER_KEY = "renderer-key-for-tests-0123456789abcdef"; // allow-secret test fixture
+    const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+    const behindProxy = defineConfig({
+        site: { name: "Test", url: "https://test.example" },
+        cmsUrl: CMS,
+        tenant: "t",
+        viewerSessions: true,
+        sites: { visitorIpHeader: "X-Real-IP" },
+    });
+    const post = (headers: Record<string, string>) =>
+        new Request("http://viewer.example/api/viewer/login", {
+            method: "POST",
+            headers: { "content-type": "application/json", host: "viewer.example", ...headers },
+            body: JSON.stringify({ username: "ana", password: "pw" }),
+        });
+    const loginCall = () => calls.find((c) => c.path === "/api/auth/login")!;
+    const visitor = { "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" };
+
+    it("sends the visitor's address, user agent and device id with the password when the renderer key is set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        expect((await createViewerLoginRoute(behindProxy)(post(visitor))).status).toBe(200);
+        const sent = loginCall().headers;
+        expect(sent.get("x-barako-renderer-key")).toBe(RENDERER_KEY);
+        expect(sent.get("x-barako-visitor-ip")).toBe("203.0.113.9");
+        expect(sent.get("user-agent")).toBe(UA);
+        expect(sent.get("x-device-id")).toBe("device-abc-123");
+    });
+
+    it("sends no address that is not exactly one, and no device id the visitor did not send", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        await createViewerLoginRoute(behindProxy)(post({ "x-real-ip": "203.0.113.9, 10.0.0.1", "user-agent": UA }));
+        const sent = loginCall().headers;
+        expect(sent.get("x-barako-visitor-ip")).toBeNull();
+        expect(sent.get("x-device-id")).toBeNull();
+        expect(sent.get("user-agent")).toBe(UA);
+    });
+
+    it("sends none of the three when the renderer key is not set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", undefined);
+        expect((await createViewerLoginRoute(behindProxy)(post(visitor))).status).toBe(200);
+        const sent = loginCall().headers;
+        expect(sent.get("x-barako-renderer-key")).toBeNull();
+        expect(sent.get("x-barako-visitor-ip")).toBeNull();
+        expect(sent.get("user-agent")).toBeNull();
+        expect(sent.get("x-device-id")).toBeNull();
     });
 });

@@ -5,6 +5,7 @@ import { returnPath } from "../site-path.js";
 import { CHALLENGE_COOKIE, challengeTenant, clearChallenge, openChallenge } from "../viewer-challenge.js";
 import { cookieValues } from "../viewer-social.js";
 import { verifySecondStep } from "../viewer-verify.js";
+import type { VisitorHeaders } from "../viewer-visitor.js";
 
 /*
  * The second sign-in step, taken on the same route as the first: `POST /api/viewer/login` with a
@@ -34,7 +35,12 @@ export type SecondStep = {
 /** Whether a request's body is for the second step: it carries a `code` or a `cancel`. */
 export const isSecondStep = (body: Record<string, unknown>): boolean => typeof body.code === "string" || body.cancel === "1" || body.cancel === true;
 
-export async function takeSecondStep(config: PressConfig, cookieHeader: string | null, body: Record<string, unknown>): Promise<SecondStep> {
+export async function takeSecondStep(
+    config: PressConfig,
+    cookieHeader: string | null,
+    body: Record<string, unknown>,
+    visitor: VisitorHeaders = {},
+): Promise<SecondStep> {
     // Exactly one cookie of this name: two mean someone else wrote one for this host, and which one a browser sends first is not ours to trust.
     const held = cookieValues(cookieHeader, cookieName(CHALLENGE_COOKIE));
     const challenge = held.length === 1 ? openChallenge(held[0], challengeTenant(config), shareSecret()) : null;
@@ -54,7 +60,7 @@ export async function takeSecondStep(config: PressConfig, cookieHeader: string |
     const code = typeof body.code === "string" ? body.code.trim() : "";
     if (code === "" || code.length > LONGEST_CODE) return { outcome: "refused", path };
 
-    const result = await verifySecondStep(config, challenge.challenge, code);
+    const result = await verifySecondStep(config, challenge.challenge, code, visitor);
     if (!result.ok) return { outcome: result.reason === "invalid" ? "refused" : "unavailable", path };
     await clearChallenge();
     return { outcome: "signedIn", path };

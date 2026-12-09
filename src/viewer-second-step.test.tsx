@@ -593,6 +593,50 @@ describe("the second step, on the password path", () => {
 
 });
 
+describe("who is signing in", () => {
+    const RENDERER_KEY = "renderer-key-for-tests-0123456789abcdef"; // allow-secret test fixture
+    const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+    const behindProxy = defineConfig({ site, cmsUrl: CMS, tenant: "t", viewerSessions: true, sites: { visitorIpHeader: "X-Real-IP" } });
+    const visitor = { "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" };
+    const loginCalls = () => calls.filter((c) => c.path === "/api/auth/login");
+
+    it("sends the visitor's address, user agent and device id with the password and with the code when the renderer key is set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        const first = await createViewerLoginRoute(behindProxy)(form("/api/viewer/login", { username: "ana", password: "pw", next: "/members" }, visitor));
+        expect(first.status).toBe(303);
+        const second = await createViewerLoginRoute(behindProxy)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, held(), visitor));
+        expect(second.headers.get("location")).toBe("/members");
+        for (const sent of [loginCalls()[0].headers, verifies()[0].headers]) {
+            expect(sent.get("x-barako-renderer-key")).toBe(RENDERER_KEY);
+            expect(sent.get("x-barako-visitor-ip")).toBe("203.0.113.9");
+            expect(sent.get("user-agent")).toBe(UA);
+            expect(sent.get("x-device-id")).toBe("device-abc-123");
+        }
+    });
+
+    it("sends none of the three with the password or with the code when the renderer key is not set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", undefined);
+        await createViewerLoginRoute(behindProxy)(form("/api/viewer/login", { username: "ana", password: "pw", next: "/members" }, visitor));
+        await createViewerLoginRoute(behindProxy)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, held(), visitor));
+        expect(loginCalls()).toHaveLength(1);
+        expect(verifies()).toHaveLength(1);
+        for (const sent of [loginCalls()[0].headers, verifies()[0].headers]) {
+            expect(sent.get("x-barako-renderer-key")).toBeNull();
+            expect(sent.get("x-barako-visitor-ip")).toBeNull();
+            expect(sent.get("user-agent")).toBeNull();
+            expect(sent.get("x-device-id")).toBeNull();
+        }
+    });
+
+    it("logs none of the three", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        verifyAnswer = () => refused("The code is not valid.");
+        await createViewerLoginRoute(behindProxy)(form("/api/viewer/login", { username: "ana", password: "pw", next: "/members" }, visitor));
+        await createViewerLoginRoute(behindProxy)(verifyForm({ code: AUTHENTICATOR_CODE }, held(), visitor));
+        for (const value of ["203.0.113.9", UA, "device-abc-123"]) expect(logged()).not.toContain(value);
+    });
+});
+
 describe("the second step, on the social path", () => {
     const state = async () => {
         const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "/members" }));

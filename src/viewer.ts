@@ -14,6 +14,7 @@ import {
 } from "./delivery.js";
 import { readEnv } from "./env.js";
 import { clearChallengeIfHeld, holdChallenge } from "./viewer-challenge.js";
+import type { VisitorHeaders } from "./viewer-visitor.js";
 
 /*
  * Viewer sessions (barakoPress #7).
@@ -68,9 +69,15 @@ function sessionSeconds(expiry: unknown): number {
 
 /**
  * `returnTo` is the page the visitor goes back to once a second step finishes the sign-in. It is
- * sealed into the challenge cookie, since the code arrives on a later request.
+ * sealed into the challenge cookie, since the code arrives on a later request. `visitor` is who is
+ * signing in, from `visitorHeaders`, so the CMS counts and trusts the visitor's own device.
  */
-export async function signIn(config: PressConfig, credentials: ViewerCredentials, returnTo = "/"): Promise<SignInResult> {
+export async function signIn(
+    config: PressConfig,
+    credentials: ViewerCredentials,
+    returnTo = "/",
+    visitor: VisitorHeaders = {},
+): Promise<SignInResult> {
     if (config.viewerSessions !== true) return { ok: false, reason: "off" };
     // A password does not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
@@ -78,7 +85,7 @@ export async function signIn(config: PressConfig, credentials: ViewerCredentials
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/login`, {
             method: "POST",
-            headers: { ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" },
+            headers: { ...(deliveryHeaders(config) as Record<string, string>), ...visitor, "content-type": "application/json" },
             body: JSON.stringify({ username: credentials.username, password: credentials.password }),
             cache: "no-store",
             redirect: "manual",

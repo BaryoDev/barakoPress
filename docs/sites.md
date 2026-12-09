@@ -577,6 +577,12 @@ address, a comma separated list included, is not sent. barakoCMS trusts the addr
 is sent: a Next route handler never sees the socket's address, and the `X-Forwarded-For` Next adds
 keeps whatever a caller put there.
 
+**Viewer sign-in forwards the visitor.** With `CMS_RENDERER_KEY` set, the viewer sign-in calls (password
+login, the second step, and the social exchange) forward the visitor's address (from the same
+`visitorIpHeader`), user agent and `X-Device-Id`, when the request carries one, so the CMS counts and
+trusts each visitor's own device and not this server's. Without the key none of the three is sent.
+Press does not make up a device id and does not log any of the three.
+
 **A session lasts until the link expires or for 24 hours, whichever is sooner.** Opening the link
 again starts a new one while the link is valid. **A revoked link can keep working for up to 24
 hours** for someone who already opened it, because the session is checked here, not in barakoCMS. To
