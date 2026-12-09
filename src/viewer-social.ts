@@ -229,9 +229,10 @@ export async function exchangeCode(
         res = await fetch(`${cmsUrlFor(config)}/api/auth/social/exchange`, {
             method: "POST",
             headers: {
-                ...(deliveryHeaders(config) as Record<string, string>),
-                // Who is asking, so the CMS can limit by visitor and trust the visitor's own device.
+                // Who is asking, so the CMS can limit by visitor and judge the visitor's own device.
+                // First, so nothing in it can replace the renderer key or the tenant.
                 ...visitor,
+                ...(deliveryHeaders(config) as Record<string, string>),
                 "content-type": "application/json",
                 cookie: `${device.name}=${device.value}`,
             },

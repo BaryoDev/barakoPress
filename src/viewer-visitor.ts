@@ -13,8 +13,12 @@ import { visitorIp } from "./routes/share.js";
  * logged here or anywhere that calls this.
  */
 
-/** Headers to add to a CMS sign-in call. Empty when the renderer key is not being sent. */
-export type VisitorHeaders = Record<string, string>;
+/** The three headers a CMS sign-in call may carry about the visitor, and no others. Empty when the renderer key is not being sent. */
+export interface VisitorHeaders {
+    "X-Barako-Visitor-IP"?: string;
+    "User-Agent"?: string;
+    "X-Device-Id"?: string;
+}
 
 const LONGEST_USER_AGENT = 512;
 const DEVICE_ID = /^[\x21-\x7e]{1,128}$/;

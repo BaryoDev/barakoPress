@@ -36,7 +36,7 @@ export async function verifySecondStep(
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/mfa/verify`, {
             method: "POST",
-            headers: { ...(deliveryHeaders(config) as Record<string, string>), ...visitor, "content-type": "application/json" },
+            headers: { ...visitor, ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" },
             body: JSON.stringify({ challengeToken: challenge, code }),
             cache: "no-store",
             redirect: "manual",

@@ -630,9 +630,10 @@ describe("who is signing in", () => {
 
     it("logs none of the three", async () => {
         vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
-        verifyAnswer = () => refused("The code is not valid.");
+        verifyAnswer = () => new Response("", { status: 502 });
         await createViewerLoginRoute(behindProxy)(form("/api/viewer/login", { username: "ana", password: "pw", next: "/members" }, visitor));
         await createViewerLoginRoute(behindProxy)(verifyForm({ code: AUTHENTICATOR_CODE }, held(), visitor));
+        expect(logged()).toContain("the CMS answered the second step with 502");
         for (const value of ["203.0.113.9", UA, "device-abc-123"]) expect(logged()).not.toContain(value);
     });
 });

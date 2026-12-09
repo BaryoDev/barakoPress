@@ -85,7 +85,7 @@ export async function signIn(
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/login`, {
             method: "POST",
-            headers: { ...(deliveryHeaders(config) as Record<string, string>), ...visitor, "content-type": "application/json" },
+            headers: { ...visitor, ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" },
             body: JSON.stringify({ username: credentials.username, password: credentials.password }),
             cache: "no-store",
             redirect: "manual",

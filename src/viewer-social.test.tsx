@@ -993,9 +993,11 @@ describe("who is asking", () => {
         expect(sent.get("x-device-id")).toBeNull();
     });
 
-    it("logs none of the three", async () => {
+    it("logs none of the three, on the path that does log: a CMS that answers 502", async () => {
         vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        exchangeAnswer = () => new Response("", { status: 502 });
         await visit({ "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" });
+        expect(logged()).toContain("the CMS answered the social exchange with 502");
         for (const value of ["203.0.113.9", UA, "device-abc-123"]) expect(logged()).not.toContain(value);
     });
 });
