@@ -62,3 +62,30 @@ paths = ['''^src/share\-links\.test\.tsx$''']
 regexes = [
   '''^revoked\-key\-for\-tests\-0123456789abcd$''',
 ]
+
+[[allowlists]]
+description = "Made-up key or secret in a unit test (src/viewer-gated.test.tsx)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^src/viewer\-gated\.test\.tsx$''']
+regexes = [
+  '''^renderer\-key\-for\-tests\-0123456789abcdef$''',
+]
+
+[[allowlists]]
+description = "Made-up key or secret in a unit test (src/viewer-second-step.test.tsx)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^src/viewer\-second\-step\.test\.tsx$''']
+regexes = [
+  '''^renderer\-key\-for\-tests\-0123456789abcdef$''',
+]
+
+[[allowlists]]
+description = "Made-up key or secret in a unit test (src/viewer-social.test.tsx)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^src/viewer\-social\.test\.tsx$''']
+regexes = [
+  '''^renderer\-key\-for\-tests\-0123456789abcdef$''',
+]
