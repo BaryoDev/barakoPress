@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { cookieName, cookiePath, underBase } from "./base-path.js";
 import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
-import { authProviders, carriesSecretsSafely, deliveryHeaders } from "./delivery.js";
+import { authProviders, cmsCarriesSecrets, deliveryHeaders } from "./delivery.js";
 import { shareSecret } from "./site.js";
 import { openSession } from "./viewer.js";
 import { holdChallenge } from "./viewer-challenge.js";
@@ -222,8 +222,8 @@ export async function exchangeCode(
     visitor: VisitorHeaders = {},
     returnTo = "/",
 ): Promise<ExchangeResult> {
-    // The code and the token do not travel over plain http to a CMS that is not on this machine.
-    if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
+    // The code and the token do not travel over plain http to a CMS that is not on this machine or a host the operator listed.
+    if (!cmsCarriesSecrets(config)) return { ok: false, reason: "unavailable" };
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/social/exchange`, {

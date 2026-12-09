@@ -30,6 +30,11 @@ export interface PressEnv {
     tenant?: string;
     /** `CMS_DEFAULT_TENANT`. The tenant for a host the CMS does not know. */
     defaultTenant?: string;
+    /**
+     * `CMS_TRUSTED_HTTP_HOSTS`. Host names, separated by commas or spaces, whose plain http `CMS_URL` may carry the
+     * renderer key, a viewer's password and a viewer's token. Unset or empty, none, so only https and loopback do.
+     */
+    trustedHttpHosts?: string;
     /** `CMS_RENDERER_KEY`. Sent on every delivery read and on share link redemption, so the CMS rate limits by renderer rather than by every visitor sharing this container's one IP. */
     rendererKey?: string;
     /**
@@ -68,6 +73,7 @@ export const ENV_NAMES = {
     cmsUrl: "CMS_URL",
     tenant: "CMS_TENANT",
     defaultTenant: "CMS_DEFAULT_TENANT",
+    trustedHttpHosts: "CMS_TRUSTED_HTTP_HOSTS",
     rendererKey: "CMS_RENDERER_KEY",
     viewerMintToken: "CMS_VIEWER_MINT_TOKEN",
     consoleOrigins: "PRESS_CONSOLE_ORIGINS",

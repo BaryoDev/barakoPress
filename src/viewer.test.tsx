@@ -218,6 +218,28 @@ describe("a CMS on plain http", () => {
         expect(await getViewer(plain)).toBeNull();
         expect(calls).toHaveLength(0);
     });
+
+    describe("whose host CMS_TRUSTED_HTTP_HOSTS lists", () => {
+        afterEach(() => vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", ""));
+
+        it("signs a viewer in and reads who they are", async () => {
+            vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "cms.test");
+            const result = await signIn(plain, { username: "ana", password: "pw" });
+            expect(result.ok).toBe(true);
+            expect(calls.map((c) => c.path)).toContain("/api/auth/login");
+            jar[VIEWER_COOKIE] = TOKEN;
+            expect(await getViewer(plain)).not.toBeNull();
+        });
+
+        it("is still sent nothing when the list names another host, or only the end of this one", async () => {
+            for (const listed of ["other.test", "test", "cms.test.example"]) {
+                vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", listed);
+                calls = [];
+                expect(await signIn(plain, { username: "ana", password: "pw" })).toEqual({ ok: false, reason: "unavailable" });
+                expect(calls).toHaveLength(0);
+            }
+        });
+    });
 });
 
 describe("reading the viewer", () => {

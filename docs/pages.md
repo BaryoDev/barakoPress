@@ -553,11 +553,15 @@ export const GET = createViewerSocialCallbackRoute(config);
 
 What has to be true:
 
-- `CMS_URL` is https, or http on `localhost`, `127.0.0.1` or `::1`. The code and the token do not go
-  over plain http to another machine, the same rule the password sign-in and every read with a
-  viewer's token already keep. So with the Compose stack's `CMS_URL: "http://api:8080"`, sign-in of
-  either kind answers as unavailable. Reach the API over https from the site, or run both on one
-  machine.
+- `CMS_URL` is https, or http on `localhost`, `127.0.0.1` or `::1`, or http to a host named in
+  `CMS_TRUSTED_HTTP_HOSTS`, the same rule the password sign-in and every read with a viewer's token
+  keep. The code and the token go over plain http only to loopback or to a host you list, and a listed
+  host gets no protection on the wire, so list only one on a network you control. The setting is
+  off by default. It is a list of host names, separated by commas or spaces, and a name has to equal
+  the host of `CMS_URL` exactly: no wildcard, no suffix, no address range, and the port is ignored.
+  Set it only for a host on a private network you control. The shipped `compose.yml` sets it to
+  `api`, so its `CMS_URL: "http://api:8080"` signs viewers in. Without it, that URL answers as
+  unavailable, so reach the API over https from the site, list the name, or run both on one machine.
 - barakoCMS 5.5.0 or later with `ExternalAuth:CodeHandoff` set to `true`. Left off, the CMS puts the
   tokens in a URL fragment that no server reads.
 - Press and the API answer on one host. The CMS ties a sign-in to the browser with a cookie named

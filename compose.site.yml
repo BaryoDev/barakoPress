@@ -30,6 +30,10 @@ services:
       # A container name on the shared network, not a loopback address: 127.0.0.1 inside a
       # container is the container.
       CMS_URL: ${CMS_URL:?set CMS_URL in .env, e.g. http://barakocms-cms-api-1:8080}
+      # Off by default. Over plain http to a container name, Press sends no renderer key and viewer
+      # sign-in answers unavailable. To allow them, set CMS_TRUSTED_HTTP_HOSTS in .env to that name,
+      # for example barakocms-cms-api-1. Only for a host on a private network you control.
+      CMS_TRUSTED_HTTP_HOSTS: ${CMS_TRUSTED_HTTP_HOSTS:-}
       CMS_TENANT: ${CMS_TENANT:-}
       SITE_URL: ${SITE_URL:?set SITE_URL in .env, the public origin}
       SITE_NAME: ${SITE_NAME:-barakoPress}

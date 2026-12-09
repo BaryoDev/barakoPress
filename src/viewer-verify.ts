@@ -1,5 +1,5 @@
 import { cmsUrlFor, type PressConfig } from "./config.js";
-import { carriesSecretsSafely, deliveryHeaders } from "./delivery.js";
+import { cmsCarriesSecrets, deliveryHeaders } from "./delivery.js";
 import { challengeTenant } from "./viewer-challenge.js";
 import { tenantClaim } from "./viewer-social.js";
 import { openSession } from "./viewer.js";
@@ -30,8 +30,8 @@ export async function verifySecondStep(
     code: string,
     visitor: VisitorHeaders = {},
 ): Promise<VerifyResult> {
-    // The challenge and the token do not travel over plain http to a CMS that is not on this machine.
-    if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
+    // The challenge and the token do not travel over plain http to a CMS that is not on this machine or a host the operator listed.
+    if (!cmsCarriesSecrets(config)) return { ok: false, reason: "unavailable" };
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/mfa/verify`, {

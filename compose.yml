@@ -120,9 +120,15 @@ services:
     depends_on:
       - api
     environment:
-      # Server to server, inside the network. Never leaves the host. Plain http is fine for reads, but
-      # viewer sign-in (password or social) needs an https CMS_URL, or one on localhost.
+      # Server to server, inside the network. Never leaves the host.
       CMS_URL: "http://api:8080"
+      # Without this, Press sends no renderer key, no viewer token, no share link key and no sign-in
+      # password over plain http to any host but localhost, and viewer sign-in answers unavailable.
+      # Listing `api` trusts that one name. It is safe here because the request goes to the api
+      # service over the Compose network and does not leave this host. Set CMS_TRUSTED_HTTP_HOSTS in
+      # .env to change the list, or to an empty value to turn it off. Only for a host on a private
+      # network you control, never for a name reached over the internet.
+      CMS_TRUSTED_HTTP_HOSTS: "${CMS_TRUSTED_HTTP_HOSTS-api}"
       SITE_URL: "https://${SITE_DOMAIN}"
       SITE_NAME: ${SITE_NAME:-barakoPress}
       SITE_TAGLINE: ${SITE_TAGLINE:-A blog on barakoCMS}
