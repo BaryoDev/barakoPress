@@ -606,10 +606,10 @@ The flow, and which cookie goes where:
    else `social_device`. When both are there the old one is ignored, since the CMS sets only one of
    them. No other cookie of the visitor's goes to the CMS. It does not retry: a code works once. A
    request that carries two cookies of the same device name or two state cookies is refused without
-   asking. When the site
-   names `sites.visitorIpHeader`, the visitor's address goes along as `X-Barako-Visitor-IP`, so the
-   CMS can limit the exchange per visitor and not per Press server. Press has no limiter of its own.
-   The visitor's user agent and `X-Device-Id`, when the request has one, go along too.
+   asking. With `CMS_RENDERER_KEY` set, the visitor goes along too: the address as
+   `X-Barako-Visitor-IP` when the site names `sites.visitorIpHeader`, so the CMS can limit the
+   exchange per visitor and not per Press server, and the visitor's user agent and `X-Device-Id`, when
+   the request has one. Without the key none of them is sent. Press has no limiter of its own.
 4. A good answer becomes `__Host-press-viewer`, written the same way as a password sign-in, and
    only when its `club` (and the token's `tenant` claim, when it has one) is this site's tenant: a CMS
    may ignore the tenant header on the exchange, and a visitor can start a sign-in for another tenant at
