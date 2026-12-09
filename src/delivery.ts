@@ -103,14 +103,30 @@ export function trustedHttpHosts(env: PressEnv): string[] {
         .split(/[\s,]+/)
         .map((name) => name.trim().toLowerCase())
         .filter((name) => name !== "");
-    for (const name of names) {
+    return names.map((name) => {
         // Only a bare host name is compared with the URL's host, so one of these never matches. An
         // IPv6 name is written in brackets, so a colon inside them is fine.
-        if (/[/@]/.test(name) || name.replace(/\[[^\]]*\]/g, "").includes(":")) {
+        if (/[/@?#]/.test(name) || name.replace(/\[[^\]]*\]/g, "").includes(":")) {
             sayOnce(`cms: CMS_TRUSTED_HTTP_HOSTS entry "${name.slice(0, 80)}" never matches, because only a bare host name is compared (no scheme, port, path or user name; write an IPv6 address in brackets)`);
+            return name;
         }
+        return canonicalHost(name);
+    });
+}
+
+/**
+ * A bare host name as the URL parser writes it, so an entry compares with `URL.hostname` on the same
+ * terms: an expanded IPv6 address is compressed and a Unicode name becomes its punycode. A name the
+ * parser refuses, or reads as more than a host, is kept as written and so never matches.
+ */
+function canonicalHost(name: string): string {
+    try {
+        const url = new URL(`http://${name}`);
+        const bare = url.host === url.hostname && url.pathname === "/" && url.search === "" && url.hash === "";
+        return bare && url.username === "" && url.password === "" ? url.hostname : name;
+    } catch {
+        return name;
     }
-    return names;
 }
 
 /*

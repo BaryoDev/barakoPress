@@ -443,6 +443,17 @@ describe("the renderer key only rides on a channel that protects it", () => {
         expect(await keyOn("http://[fd00::6]:8080", "[fd00::5]")).toBeNull();
     });
 
+    it("compares an entry as the URL parser writes the host, so an expanded IPv6 address or a Unicode name matches", async () => {
+        expect(await keyOn("http://[fd00:0:0:0:0:0:0:5]:8080", "[fd00:0:0:0:0:0:0:5]")).toBe("a-shared-secret");
+        expect(await keyOn("http://[fd00::5]:8080", "[FD00:0:0:0:0:0:0:5]")).toBe("a-shared-secret");
+        expect(await keyOn("http://b\u00fccher.internal:8080", "b\u00fccher.internal")).toBe("a-shared-secret");
+    });
+
+    it("never matches an entry the parser reads as more than a host", async () => {
+        expect(await keyOn("http://api:8080", "api?x")).toBeNull();
+        expect(await keyOn("http://api:8080", "api#x")).toBeNull();
+    });
+
     it("withholds it from a listed host when the URL carries a user name, and keeps https as it was", async () => {
         expect(await keyOn("http://user:pw@api:8080", "api")).toBeNull();
         expect(await keyOn("https://cms.example", "api")).toBe("a-shared-secret");
