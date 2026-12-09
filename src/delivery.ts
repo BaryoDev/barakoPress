@@ -94,12 +94,32 @@ export function refusesTenant(e: unknown): boolean {
  * Without this, only share link redemption ever sent it.
  */
 /**
- * Whether a CMS URL is safe to put a shared secret on: https anywhere, or http on loopback only.
+ * The host names `CMS_TRUSTED_HTTP_HOSTS` lists: split on commas and whitespace, lowercased, and
+ * nothing else. A name is matched whole, so there is no wildcard, suffix or address range to read
+ * here. Empty or unset is an empty list, which is the rule as it was before the setting existed.
+ */
+export function trustedHttpHosts(env: PressEnv): string[] {
+    return (env.trustedHttpHosts ?? "")
+        .split(/[\s,]+/)
+        .map((name) => name.trim().toLowerCase())
+        .filter((name) => name !== "");
+}
+
+/**
+ * Whether a CMS URL is safe to put a shared secret on: https anywhere, http on loopback, or http to
+ * a host name the operator listed in `CMS_TRUSTED_HTTP_HOSTS` (for a CMS on a network they control,
+ * such as a container name on a Compose network).
+ *
+ * A listed name has to equal the URL's host exactly. The port does not matter, and a URL with a
+ * user name or password in it is refused on the listed-name path. Any other scheme is refused.
  *
  * An unparseable URL is treated as unsafe. A read against it fails on its own terms a moment later,
  * and a value nobody can parse is not one to make an exception for.
+ *
+ * `env` is required, so a caller cannot keep the old rule by leaving it out: pass the one the
+ * request's URL came from.
  */
-export function carriesSecretsSafely(cmsUrl: string): boolean {
+export function carriesSecretsSafely(cmsUrl: string, env: PressEnv): boolean {
     let url: URL;
     try {
         url = new URL(cmsUrl);
@@ -109,7 +129,14 @@ export function carriesSecretsSafely(cmsUrl: string): boolean {
     if (url.protocol === "https:") return true;
     if (url.protocol !== "http:") return false;
     const host = url.hostname.toLowerCase();
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
+    if (url.username !== "" || url.password !== "") return false;
+    return trustedHttpHosts(env).includes(host);
+}
+
+/** `carriesSecretsSafely` for the URL this config's reads go to, with the one environment read for both. */
+export function cmsCarriesSecrets(config: Pick<PressConfig, "cmsUrl">, env: PressEnv = readEnv()): boolean {
+    return carriesSecretsSafely(cmsUrlFor(config, env), env);
 }
 
 export function deliveryHeaders(config: PressConfig, env: PressEnv = readEnv()): HeadersInit {
@@ -125,7 +152,7 @@ export function deliveryHeaders(config: PressConfig, env: PressEnv = readEnv()):
     const rendererKey = env.rendererKey?.trim();
     // cmsUrlFor, not config.cmsUrl: the environment can override the URL a read actually goes to,
     // and the channel that matters is the one the request travels on, not the one the config names.
-    if (rendererKey && carriesSecretsSafely(cmsUrlFor(config, env))) {
+    if (rendererKey && cmsCarriesSecrets(config, env)) {
         out["X-Barako-Renderer-Key"] = rendererKey;
     }
     return out;
@@ -586,8 +613,8 @@ async function getPrivate<T>(config: PressConfig, path: string, token: string): 
 /** A cached, tagged read. Everything a visitor sees comes through here. */
 async function get<T>(config: PressConfig, path: string, target: ReadTarget = {}): Promise<T> {
     const viewerToken = viewerReads.getStore();
-    if (viewerToken && readsAType(path) && carriesSecretsSafely(cmsUrlFor(config))) return getPrivate<T>(config, path, viewerToken);
     const env = readEnv();
+    if (viewerToken && readsAType(path) && cmsCarriesSecrets(config, env)) return getPrivate<T>(config, path, viewerToken);
     const readKey = `${cmsUrlFor(config, env)}|t:${pinnedTenant(config, env) ?? ""}|${path}`;
     return read<T>(config, path, {
         headers: deliveryHeaders(config, env),
@@ -869,7 +896,7 @@ export async function listAsViewer(
         if (value.length <= MAX_VIEWER_FILTER_VALUE) q.set(`filter[${field}][${op}]`, value);
     }
     const path = `/api/contents?${q}`;
-    if (!carriesSecretsSafely(cmsUrlFor(config))) throw new CmsError(path, 0);
+    if (!cmsCarriesSecrets(config)) throw new CmsError(path, 0);
     const res = await fetch(`${cmsUrlFor(config)}${path}`, {
         headers: { ...(deliveryHeaders(config) as Record<string, string>), authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -903,7 +930,7 @@ export const ENTRY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
  */
 export async function readEntryAsViewer(config: PressConfig, id: string, token: string): Promise<ViewerEntry> {
     const path = `/api/contents/${ENTRY_ID.test(id) ? id : "invalid"}`;
-    if (!ENTRY_ID.test(id) || !carriesSecretsSafely(cmsUrlFor(config))) throw new CmsError(path, 0);
+    if (!ENTRY_ID.test(id) || !cmsCarriesSecrets(config)) throw new CmsError(path, 0);
     const res = await fetch(`${cmsUrlFor(config)}${path}`, {
         headers: { ...(deliveryHeaders(config) as Record<string, string>), authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -935,7 +962,7 @@ export async function transitionAsViewer(
     data: Record<string, unknown> | undefined,
     token: string,
 ): Promise<TransitionResult> {
-    if (!ENTRY_ID.test(id) || transition === "" || !carriesSecretsSafely(cmsUrlFor(config))) return "invalid";
+    if (!ENTRY_ID.test(id) || transition === "" || !cmsCarriesSecrets(config)) return "invalid";
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/contents/${id}/status`, {
@@ -1064,7 +1091,7 @@ export async function pageAtPath(config: PressConfig, path: string): Promise<Res
         // answers 401 where it used to answer 200. That viewer cannot see the page, which is what a
         // visitor who is not signed in gets. Only when the token was really sent: get drops it for a CMS
         // it cannot reach safely, and a 401 to that anonymous read is a real failure.
-        const tokenSent = Boolean(viewerReads.getStore()) && carriesSecretsSafely(cmsUrlFor(config));
+        const tokenSent = Boolean(viewerReads.getStore()) && cmsCarriesSecrets(config);
         if (e instanceof CmsError && e.status === 401 && tokenSent) return null;
         throw e;
     }
@@ -1150,13 +1177,13 @@ export function singleIp(raw: string | null | undefined): string | null {
  * The key goes in the body, not the URL, so no access log records it. Nothing here logs it either.
  * A 200 whose expiry is missing, unreadable or already past counts as a failure: there is nothing
  * safe to sign. A redirect is refused rather than followed, because a 307 or 308 would send the key
- * on to wherever it points. The renderer key goes only over https or loopback, and is never logged.
+ * on to wherever it points. The renderer key goes only over https, loopback or a host named in `CMS_TRUSTED_HTTP_HOSTS`, and is never logged.
  */
 /** The headers a share link request carries: the tenant, and who is asking, on a channel that protects the key. */
-function shareHeaders(config: PressConfig, cmsUrl: string, caller: ShareRedeemCaller): Record<string, string> {
-    const sent: Record<string, string> = { ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" };
-    // The caller's key keeps the rule `headers` applies to every read: only over https or loopback.
-    if (caller.rendererKey && carriesSecretsSafely(cmsUrl)) sent["X-Barako-Renderer-Key"] = caller.rendererKey;
+function shareHeaders(config: PressConfig, cmsUrl: string, caller: ShareRedeemCaller, env: PressEnv): Record<string, string> {
+    const sent: Record<string, string> = { ...(deliveryHeaders(config, env) as Record<string, string>), "content-type": "application/json" };
+    // The caller's key keeps the rule `headers` applies to every read: only over https, loopback or a listed host.
+    if (caller.rendererKey && carriesSecretsSafely(cmsUrl, env)) sent["X-Barako-Renderer-Key"] = caller.rendererKey;
     const visitorIp = singleIp(caller.visitorIp);
     if (visitorIp) sent["X-Barako-Visitor-IP"] = visitorIp;
     return sent;
@@ -1168,8 +1195,9 @@ export async function redeemShareLink(
     now: number = Date.now(),
     caller: ShareRedeemCaller = {},
 ): Promise<ShareRedeemAnswer> {
-    const cmsUrl = cmsUrlFor(config);
-    const sent = shareHeaders(config, cmsUrl, caller);
+    const env = readEnv();
+    const cmsUrl = cmsUrlFor(config, env);
+    const sent = shareHeaders(config, cmsUrl, caller, env);
     try {
         const res = await fetch(`${cmsUrl}/api/public/site/share-links/redeem`, {
             method: "POST",
@@ -1235,11 +1263,12 @@ export async function openShareLink(
     now: number = Date.now(),
     caller: ShareRedeemCaller = {},
 ): Promise<ShareOpenAnswer> {
-    const cmsUrl = cmsUrlFor(config);
+    const env = readEnv();
+    const cmsUrl = cmsUrlFor(config, env);
     try {
         const res = await fetch(`${cmsUrl}/api/public/site/share-links/open`, {
             method: "POST",
-            headers: shareHeaders(config, cmsUrl, caller),
+            headers: shareHeaders(config, cmsUrl, caller, env),
             body: JSON.stringify({ key }),
             cache: "no-store",
             redirect: "error",

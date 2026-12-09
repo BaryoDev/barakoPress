@@ -3,7 +3,7 @@ import { cookieName, cookiePath } from "./base-path.js";
 import { cache } from "react";
 import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
 import {
-    carriesSecretsSafely,
+    cmsCarriesSecrets,
     deliveryHeaders,
     listAsViewer,
     readEntryAsViewer,
@@ -79,8 +79,8 @@ export async function signIn(
     visitor: VisitorHeaders = {},
 ): Promise<SignInResult> {
     if (config.viewerSessions !== true) return { ok: false, reason: "off" };
-    // A password does not travel over plain http to a CMS that is not on this machine.
-    if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
+    // A password does not travel over plain http to a CMS that is not on this machine or a listed host.
+    if (!cmsCarriesSecrets(config)) return { ok: false, reason: "unavailable" };
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/login`, {
@@ -159,7 +159,7 @@ export async function getViewer(config: PressConfig): Promise<Viewer | null> {
 // One request with one cookie asks the CMS who it is once, however many blocks want to know.
 // `cache` is scoped to the request on the server, so a token never carries over to another one.
 const viewerOf = cache(async (config: PressConfig, token: string): Promise<Viewer | null> => {
-    if (!carriesSecretsSafely(cmsUrlFor(config))) return null;
+    if (!cmsCarriesSecrets(config)) return null;
     try {
         const res = await fetch(`${cmsUrlFor(config)}/api/me`, {
             headers: { ...(deliveryHeaders(config) as Record<string, string>), authorization: `Bearer ${token}` },
@@ -290,7 +290,7 @@ function tokenTenant(token: string): string | null {
 export async function mintViewerToken(config: PressConfig, viewer: Viewer): Promise<string | null> {
     const credential = readEnv().viewerMintToken?.trim();
     if (!credential || config.viewerSessions !== true) return null;
-    if (!carriesSecretsSafely(cmsUrlFor(config))) return null;
+    if (!cmsCarriesSecrets(config)) return null;
     // The same tenant the gate compares against. A token for any other is not used.
     const tenant = (pinnedTenant(config) ?? viewer.tenant).toLowerCase();
     if (tenant === "" || viewer.tenant.toLowerCase() !== tenant) return null;

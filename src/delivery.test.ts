@@ -362,13 +362,15 @@ describe("pageAtPath", () => {
  * leaves the machine, and requiring TLS there would mean no local stack could send it at all.
  */
 describe("the renderer key only rides on a channel that protects it", () => {
+    afterEach(() => vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", ""));
     const withKey = (cmsUrl: string) =>
         defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl });
 
-    async function keyOn(cmsUrl: string): Promise<string | null> {
+    async function keyOn(cmsUrl: string, trusted?: string): Promise<string | null> {
         const fetcher = answer(200, { items: [], total: 0 });
         vi.stubGlobal("fetch", fetcher);
         vi.stubEnv("CMS_RENDERER_KEY", "a-shared-secret");
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", trusted ?? "");
         forgetCachedReads();
         await list(withKey(cmsUrl), "post", {});
         expect(fetcher.mock.calls.length).toBeGreaterThan(0);
@@ -393,6 +395,31 @@ describe("the renderer key only rides on a channel that protects it", () => {
     it("withholds it when the CMS URL cannot be parsed", async () => {
         expect(await keyOn("not a url")).toBeNull();
     });
+
+    it("withholds it from a container name while CMS_TRUSTED_HTTP_HOSTS is unset or empty", async () => {
+        expect(await keyOn("http://api:8080")).toBeNull();
+        expect(await keyOn("http://api:8080", " , ")).toBeNull();
+    });
+
+    it("sends it to plain http on a host CMS_TRUSTED_HTTP_HOSTS lists, whatever the port or case", async () => {
+        expect(await keyOn("http://api:8080", "api")).toBe("a-shared-secret");
+        expect(await keyOn("http://api", "api")).toBe("a-shared-secret");
+        expect(await keyOn("http://API:9000", "other, Api")).toBe("a-shared-secret");
+        expect(await keyOn("http://api:8080", "other api")).toBe("a-shared-secret");
+    });
+
+    it("withholds it from a host that is not on the list, or only ends with a listed name", async () => {
+        expect(await keyOn("http://cms:8080", "api")).toBeNull();
+        expect(await keyOn("http://api.example.com", "api")).toBeNull();
+        expect(await keyOn("http://myapi:8080", "api")).toBeNull();
+        expect(await keyOn("http://10.0.0.5:5000", "10.0.0.0/8 *")).toBeNull();
+    });
+
+    it("withholds it from a listed host when the URL carries a user name, and keeps https as it was", async () => {
+        expect(await keyOn("http://user:pw@api:8080", "api")).toBeNull();
+        expect(await keyOn("https://cms.example", "api")).toBe("a-shared-secret");
+        expect(await keyOn("ftp://api", "api")).toBeNull();
+    });
 });
 
 /*
@@ -401,9 +428,11 @@ describe("the renderer key only rides on a channel that protects it", () => {
  * by container name over plain http would get the key in the clear.
  */
 describe("a redemption sends the renderer key only on a channel that protects it", () => {
-    async function keyOn(cmsUrl: string): Promise<string | null> {
+    afterEach(() => vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", ""));
+    async function keyOn(cmsUrl: string, trusted?: string): Promise<string | null> {
         const fetcher = answer(200, { expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
         vi.stubGlobal("fetch", fetcher);
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", trusted ?? "");
         const config = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl });
         await redeemShareLink(config, "share-key-for-tests-0123456789", Date.now(), { rendererKey: "a-shared-secret" });
         expect(fetcher.mock.calls).toHaveLength(1);
@@ -423,6 +452,12 @@ describe("a redemption sends the renderer key only on a channel that protects it
     it("withholds it from plain http anywhere else, a container name included", async () => {
         expect(await keyOn("http://barakocms-cms-api-1:8080")).toBeNull();
         expect(await keyOn("http://10.0.0.5:5000")).toBeNull();
+    });
+
+    it("sends it to a container name once CMS_TRUSTED_HTTP_HOSTS lists it, and to no other", async () => {
+        expect(await keyOn("http://barakocms-cms-api-1:8080", "barakocms-cms-api-1")).toBe("a-shared-secret");
+        expect(await keyOn("http://barakocms-cms-api-1:8080", "api")).toBeNull();
+        expect(await keyOn("http://api.example.com", "api")).toBeNull();
     });
 });
 
