@@ -61,7 +61,7 @@ const { defineConfig } = await import("./config.js");
 const { forgetCachedReads, cacheTagFor, authProviders } = await import("./delivery.js");
 const { VIEWER_COOKIE, signIn, signOut } = await import("./viewer.js");
 const { returnPath } = await import("./site-path.js");
-const { sealState, openState, exchangeCode, SOCIAL_COOKIE } = await import("./viewer-social.js");
+const { sealState, openState, SOCIAL_COOKIE } = await import("./viewer-social.js");
 const { CHALLENGE_COOKIE, openChallenge } = await import("./viewer-challenge.js");
 const { createViewerSocialStartRoute, createViewerSocialCallbackRoute } = await import("./routes/viewer-social.js");
 const { createViewerPage } = await import("./screens/page.js");
@@ -145,8 +145,8 @@ const startRequest = (query: Record<string, string>, headers: Record<string, str
     new Request(`http://${HOST}/api/viewer/social?${new URLSearchParams(query)}`, {
         headers: { host: HOST, "sec-fetch-site": "same-origin", ...headers },
     });
-const callbackRequest = (query: string, cookie?: string) =>
-    new Request(`http://${HOST}/auth/social${query}`, { headers: { host: HOST, "sec-fetch-site": "cross-site", ...(cookie ? { cookie } : {}) } });
+const callbackRequest = (query: string, cookie?: string, extra: Record<string, string> = {}) =>
+    new Request(`http://${HOST}/auth/social${query}`, { headers: { host: HOST, "sec-fetch-site": "cross-site", ...(cookie ? { cookie } : {}), ...extra } });
 
 /** The Set-Cookie lines a browser gets: the response's own, after Next merges in what `cookies().set` wrote. */
 const setCookies = (res: Response) => {
@@ -952,13 +952,53 @@ describe("a token for another tenant", () => {
 });
 
 describe("who is asking", () => {
+    const RENDERER_KEY = "renderer-key-for-tests-0123456789abcdef"; // allow-secret test fixture
+    const behindProxy = defineConfig({ site, cmsUrl: CMS, tenant: "t", viewerSessions: true, sites: { visitorIpHeader: "X-Real-IP" } });
+    const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+    const visit = async (headers: Record<string, string>) => {
+        calls = [];
+        spent.clear();
+        const { state } = await begin("/members", "google", behindProxy);
+        await createViewerSocialCallbackRoute(behindProxy)(callbackRequest(`?code=${CODE}`, cookieHeader(state), headers));
+        return exchanges()[0].headers;
+    };
+
+    it("sends the visitor's address, user agent and device id to the CMS when the renderer key is set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        const sent = await visit({ "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" });
+        expect(sent.get("x-barako-renderer-key")).toBe(RENDERER_KEY);
+        expect(sent.get("x-barako-visitor-ip")).toBe("203.0.113.9");
+        expect(sent.get("user-agent")).toBe(UA);
+        expect(sent.get("x-device-id")).toBe("device-abc-123");
+    });
+
     it("sends one visitor address to the CMS, as the share redeem does, and nothing that is not one", async () => {
-        for (const [given, sent] of [["203.0.113.9", "203.0.113.9"], ["2001:db8::1", "2001:db8::1"], ["203.0.113.9, 10.0.0.1", null], ["evil", null], ["", null], [undefined, null]] as const) {
-            calls = [];
-            spent.clear();
-            await exchangeCode(on, CODE, { name: "social_device", value: DEVICE }, given);
-            expect(exchanges()[0].headers.get("x-barako-visitor-ip")).toBe(sent);
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        for (const [given, sent] of [["203.0.113.9", "203.0.113.9"], ["2001:db8::1", "2001:db8::1"], ["203.0.113.9, 10.0.0.1", null], ["evil", null], ["", null]] as const) {
+            expect((await visit({ "x-real-ip": given })).get("x-barako-visitor-ip")).toBe(sent);
         }
+    });
+
+    it("sends no device id the visitor did not send", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        expect((await visit({ "x-real-ip": "203.0.113.9" })).get("x-device-id")).toBeNull();
+    });
+
+    it("sends none of the three when the renderer key is not set", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", undefined);
+        const sent = await visit({ "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" });
+        expect(sent.get("x-barako-renderer-key")).toBeNull();
+        expect(sent.get("x-barako-visitor-ip")).toBeNull();
+        expect(sent.get("user-agent")).toBeNull();
+        expect(sent.get("x-device-id")).toBeNull();
+    });
+
+    it("logs none of the three, on the path that does log: a CMS that answers 502", async () => {
+        vi.stubEnv("CMS_RENDERER_KEY", RENDERER_KEY);
+        exchangeAnswer = () => new Response("", { status: 502 });
+        await visit({ "x-real-ip": "203.0.113.9", "user-agent": UA, "x-device-id": "device-abc-123" });
+        expect(logged()).toContain("the CMS answered the social exchange with 502");
+        for (const value of ["203.0.113.9", UA, "device-abc-123"]) expect(logged()).not.toContain(value);
     });
 });
 

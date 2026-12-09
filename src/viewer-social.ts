@@ -2,10 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { cookieName, cookiePath, underBase } from "./base-path.js";
 import { cmsUrlFor, pinnedTenant, type PressConfig } from "./config.js";
-import { authProviders, carriesSecretsSafely, deliveryHeaders, singleIp } from "./delivery.js";
+import { authProviders, carriesSecretsSafely, deliveryHeaders } from "./delivery.js";
 import { shareSecret } from "./site.js";
 import { openSession } from "./viewer.js";
 import { holdChallenge } from "./viewer-challenge.js";
+import type { VisitorHeaders } from "./viewer-visitor.js";
 import { returnPath } from "./site-path.js";
 
 /*
@@ -218,22 +219,22 @@ export async function exchangeCode(
     config: PressConfig,
     code: string,
     device: DeviceCookie,
-    visitorIp?: string,
+    visitor: VisitorHeaders = {},
     returnTo = "/",
 ): Promise<ExchangeResult> {
     // The code and the token do not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
-    // Who is asking, as the share redeem sends it, so the CMS can limit by visitor and not by this server.
-    const address = singleIp(visitorIp);
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/social/exchange`, {
             method: "POST",
             headers: {
+                // Who is asking, so the CMS can limit by visitor and judge the visitor's own device.
+                // First, so nothing in it can replace the renderer key or the tenant.
+                ...visitor,
                 ...(deliveryHeaders(config) as Record<string, string>),
                 "content-type": "application/json",
                 cookie: `${device.name}=${device.value}`,
-                ...(address ? { "X-Barako-Visitor-IP": address } : {}),
             },
             body: JSON.stringify({ code }),
             cache: "no-store",

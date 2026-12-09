@@ -3,6 +3,7 @@ import { carriesSecretsSafely, deliveryHeaders } from "./delivery.js";
 import { challengeTenant } from "./viewer-challenge.js";
 import { tenantClaim } from "./viewer-social.js";
 import { openSession } from "./viewer.js";
+import type { VisitorHeaders } from "./viewer-visitor.js";
 
 /*
  * The second sign-in step for viewers: the call that finishes it.
@@ -20,16 +21,22 @@ export type VerifyResult = { ok: true } | { ok: false; reason: "invalid" | "unav
  * same way the password path does. Sends the tenant like every other call and no cookie of the
  * visitor's. The token is only used when it belongs to this site's tenant: the challenge names a
  * person and not a tenant, and the CMS answers for the tenant of the request, so Press checks the
- * token's own `tenant` claim and does not rely on that.
+ * token's own `tenant` claim and does not rely on that. `visitor` is who is signing in, from
+ * `visitorHeaders`, so the CMS counts the attempt against the visitor and not this server.
  */
-export async function verifySecondStep(config: PressConfig, challenge: string, code: string): Promise<VerifyResult> {
+export async function verifySecondStep(
+    config: PressConfig,
+    challenge: string,
+    code: string,
+    visitor: VisitorHeaders = {},
+): Promise<VerifyResult> {
     // The challenge and the token do not travel over plain http to a CMS that is not on this machine.
     if (!carriesSecretsSafely(cmsUrlFor(config))) return { ok: false, reason: "unavailable" };
     let res: Response;
     try {
         res = await fetch(`${cmsUrlFor(config)}/api/auth/mfa/verify`, {
             method: "POST",
-            headers: { ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" },
+            headers: { ...visitor, ...(deliveryHeaders(config) as Record<string, string>), "content-type": "application/json" },
             body: JSON.stringify({ challengeToken: challenge, code }),
             cache: "no-store",
             redirect: "manual",
