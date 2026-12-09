@@ -606,6 +606,27 @@ describe("the callback without a good sign-in", () => {
         expect(res.headers.get("location")).toBe("/members");
     });
 
+    it("sends the code to a plain http host CMS_TRUSTED_HTTP_HOSTS lists, and the sign-in completes", async () => {
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api");
+        const listed = defineConfig({ site, cmsUrl: "http://api:8080", tenant: "t", viewerSessions: true });
+        const { state } = await begin("/members", "google", listed);
+        const res = await createViewerSocialCallbackRoute(listed)(callbackRequest(`?code=${CODE}`, cookieHeader(state)));
+        expect(exchanges()).toHaveLength(1);
+        expect(res.headers.get("location")).toBe("/members");
+        expect(sets).toHaveLength(1);
+    });
+
+    it.each([["http://cms.example"], ["http://api.example.com:8080"], ["http://myapi:8080"]])(
+        "does not send the code to %s when only `api` is listed",
+        async (cmsUrl) => {
+            vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api");
+            const plain = defineConfig({ site, cmsUrl, tenant: "t", viewerSessions: true });
+            const { state } = await begin("/members", "google", plain);
+            screen(await createViewerSocialCallbackRoute(plain)(callbackRequest(`?code=${CODE}`, cookieHeader(state))));
+            expect(exchanges()).toHaveLength(0);
+        },
+    );
+
     it.each([["http://api:8080"], ["http://cms.example"], ["http://localhost:5005"], ["https://api.internal"]])(
         "keeps the same rule for a password sign-in against %s",
         async (cmsUrl) => {

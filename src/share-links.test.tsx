@@ -112,6 +112,8 @@ beforeEach(() => {
     });
     links = { soon: live(), baryo: live() };
     vi.stubEnv("PRESS_SECRET", SECRET);
+    // CMS is plain http, so the link key goes only to a host the operator listed.
+    vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "cms.test");
     vi.stubGlobal("fetch", cms());
 });
 afterEach(() => {

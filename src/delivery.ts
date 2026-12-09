@@ -99,10 +99,37 @@ export function refusesTenant(e: unknown): boolean {
  * here. Empty or unset is an empty list, which is the rule as it was before the setting existed.
  */
 export function trustedHttpHosts(env: PressEnv): string[] {
-    return (env.trustedHttpHosts ?? "")
+    const names = (env.trustedHttpHosts ?? "")
         .split(/[\s,]+/)
         .map((name) => name.trim().toLowerCase())
         .filter((name) => name !== "");
+    for (const name of names) {
+        // Only a bare host name is compared with the URL's host, so one of these never matches. An
+        // IPv6 name is written in brackets, so a colon inside them is fine.
+        if (/[/@]/.test(name) || name.replace(/\[[^\]]*\]/g, "").includes(":")) {
+            sayOnce(`cms: CMS_TRUSTED_HTTP_HOSTS entry "${name.slice(0, 80)}" never matches, because only a bare host name is compared (no scheme, port, path or user name; write an IPv6 address in brackets)`);
+        }
+    }
+    return names;
+}
+
+/*
+ * The list is read on every secret-carrying call, so a bad entry is said once, not once per request.
+ * Bounded, and emptied rather than trimmed when it fills, like the other once-only warnings.
+ */
+const SAID_MAX = 200;
+const said = new Set<string>();
+
+function sayOnce(message: string): void {
+    if (said.has(message)) return;
+    if (said.size >= SAID_MAX) said.clear();
+    said.add(message);
+    console.warn(message);
+}
+
+/** For tests: say every message again. */
+export function forgetTrustedHostWarnings(): void {
+    said.clear();
 }
 
 /**
@@ -1197,6 +1224,9 @@ export async function redeemShareLink(
 ): Promise<ShareRedeemAnswer> {
     const env = readEnv();
     const cmsUrl = cmsUrlFor(config, env);
+    // The link key is in the body, so it goes only where the renderer key would. Otherwise nothing is
+    // sent and the answer is the one a CMS that cannot be reached gets.
+    if (!carriesSecretsSafely(cmsUrl, env)) return { kind: "failed" };
     const sent = shareHeaders(config, cmsUrl, caller, env);
     try {
         const res = await fetch(`${cmsUrl}/api/public/site/share-links/redeem`, {
@@ -1265,6 +1295,8 @@ export async function openShareLink(
 ): Promise<ShareOpenAnswer> {
     const env = readEnv();
     const cmsUrl = cmsUrlFor(config, env);
+    // Same rule as `redeemShareLink`: no request, and the answer an unreachable CMS gets.
+    if (!carriesSecretsSafely(cmsUrl, env)) return { kind: "failed" };
     try {
         const res = await fetch(`${cmsUrl}/api/public/site/share-links/open`, {
             method: "POST",

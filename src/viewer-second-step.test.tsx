@@ -638,6 +638,34 @@ describe("who is signing in", () => {
     });
 });
 
+describe("the second step on a plain http CMS", () => {
+    const plain = defineConfig({ site, cmsUrl: "http://api:8080", tenant: "t", viewerSessions: true });
+
+    it("posts the code to a host CMS_TRUSTED_HTTP_HOSTS lists, and starts a viewer session", async () => {
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api");
+        const { cookie } = await passwordStep(plain);
+        const res = await createViewerLoginRoute(plain)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(res.headers.get("location")).toBe("/members");
+        expect(verifies()).toHaveLength(1);
+        expect(viewerSets).toHaveLength(1);
+    });
+
+    it("posts nothing once the host is no longer listed", async () => {
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api");
+        const { cookie } = await passwordStep(plain);
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api.example.com");
+        await createViewerLoginRoute(plain)(verifyForm({ code: AUTHENTICATOR_CODE, next: "/members" }, cookie));
+        expect(verifies()).toHaveLength(0);
+        expect(viewerSets).toHaveLength(0);
+    });
+
+    it("answers the first step as unavailable, with no challenge held, while the list is unset", async () => {
+        await passwordStep(plain);
+        expect(challengeSets).toHaveLength(0);
+        expect(calls.filter((c) => c.path === "/api/auth/login")).toHaveLength(0);
+    });
+});
+
 describe("the second step, on the social path", () => {
     const state = async () => {
         const res = await createViewerSocialStartRoute(on)(startRequest({ provider: "google", next: "/members" }));

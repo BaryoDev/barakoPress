@@ -554,7 +554,9 @@ or referrer sees it:
    SameSite=Lax, Path=/, no Domain, so only that host gets it) and answers a `no-store` 303 to `/`.
    On 404, 429 or any failure it sets nothing and sends the visitor to `/#share-invalid`, the holding
    page with "This link is not valid or has expired." A post whose `Origin` or `Sec-Fetch-Site` names
-   another site is refused the same way. The key is never logged.
+   another site is refused the same way. The key is never logged. It goes only over https, to
+   loopback, or to a host named in `CMS_TRUSTED_HTTP_HOSTS`. On any other plain http `CMS_URL` nothing
+   is sent and the visitor gets the same answer as for a failure.
 3. With a valid cookie that visitor sees the real site for that tenant. A forged, expired or
    other-tenant cookie is ignored.
 
@@ -565,7 +567,7 @@ other. It needs one setting:
 | Variable | What |
 | --- | --- |
 | `PRESS_SECRET` | The HMAC key, at least 32 characters, for example `openssl rand -base64 48`. Read per request. Unset or shorter, no session is issued or accepted and everyone gets the holding page. Every instance behind one domain needs the same value. `PRESS_PREVIEW_SECRET` is read in its place when `PRESS_SECRET` is unset. See [One secret](caching.md#one-secret) |
-| `CMS_TRUSTED_HTTP_HOSTS` | Optional. Host names, separated by commas or spaces, whose plain http `CMS_URL` may carry the renderer key and viewer sign-in. Each has to equal the host of `CMS_URL` exactly (no wildcard or suffix, port ignored). Off by default. Set it only for a host on a private network you control. The shipped `compose.yml` sets it to `api`. Read per request |
+| `CMS_TRUSTED_HTTP_HOSTS` | Optional. Host names, separated by commas or spaces, whose plain http `CMS_URL` may carry the renderer key, viewer sign-in, viewer token reads and share link keys. Each has to equal the host of `CMS_URL` exactly (no wildcard or suffix, port ignored). Off by default. Set it only for a host on a private network you control. The shipped `compose.yml` uses `api` unless `.env` sets it, and an empty value turns it off. A URL with a user name or password is refused on a listed host, and an IPv6 entry is written in brackets, such as `[fd00::5]`. Read per request |
 | `CMS_RENDERER_KEY` | Optional. Sent to barakoCMS as `X-Barako-Renderer-Key` when a link is redeemed, and on every delivery read when the CMS URL is https, loopback or a host named in `CMS_TRUSTED_HTTP_HOSTS`, and must match the renderer key barakoCMS is configured with. Read per request and never logged. Unset, no key header is sent |
 
 **Redemption is rate limited per tenant and visitor.** Every redemption leaves this container from the

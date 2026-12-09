@@ -7,7 +7,9 @@ import {
     bySlugPreview,
     classifyDeliveryContract,
     forgetCachedReads,
+    forgetTrustedHostWarnings,
     list,
+    openShareLink,
     pageAtPath,
     redeemShareLink,
     semantic,
@@ -103,6 +105,7 @@ describe("semantic", () => {
 describe("redeemShareLink", () => {
     const servers: Server[] = [];
     afterEach(async () => {
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "");
         vi.restoreAllMocks();
         await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
     });
@@ -144,6 +147,7 @@ describe("redeemShareLink", () => {
      */
     it("bounds the redemption by the config's cmsTimeoutMs, like every other CMS call", async () => {
         const timeout = vi.spyOn(AbortSignal, "timeout");
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "cms.test");
         vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
 
         const config = { ...defineConfig({ site: { name: "T", url: "https://t.example" }, cmsUrl: "http://cms.test", cmsTimeoutMs: 50 }), tenant: "t" };
@@ -176,6 +180,7 @@ describe("redeemShareLink", () => {
                 }),
         );
         vi.stubGlobal("fetch", fetchMock);
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "cms.test");
 
         const config = { ...defineConfig({ site: { name: "T", url: "https://t.example" }, cmsUrl: "http://cms.test" }), tenant: "t" };
         const pending = redeemShareLink(config, "share-key-for-tests-0123456789");
@@ -415,6 +420,29 @@ describe("the renderer key only rides on a channel that protects it", () => {
         expect(await keyOn("http://10.0.0.5:5000", "10.0.0.0/8 *")).toBeNull();
     });
 
+    it("still sends it to loopback with a user name in the URL, with the list unset and with it set", async () => {
+        expect(await keyOn("http://user:pw@127.0.0.1:5005")).toBe("a-shared-secret");
+        expect(await keyOn("http://user:pw@127.0.0.1:5005", "api")).toBe("a-shared-secret");
+    });
+
+    it("says once that a list entry with a scheme, port, path or user name never matches", async () => {
+        forgetTrustedHostWarnings();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const entries = "http://api, api:8080, api/x, me@api, [fd00::5], api";
+        expect(await keyOn("http://api:8080", entries)).toBe("a-shared-secret");
+        expect(await keyOn("http://api:8080", entries)).toBe("a-shared-secret");
+        const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("CMS_TRUSTED_HTTP_HOSTS"));
+        expect(said).toHaveLength(4);
+        expect(said.filter((m) => m.includes('"http://api"'))).toHaveLength(1);
+        expect(said.some((m) => m.includes("[fd00::5]"))).toBe(false);
+        warn.mockRestore();
+    });
+
+    it("matches an IPv6 host written in brackets", async () => {
+        expect(await keyOn("http://[fd00::5]:8080", "[fd00::5]")).toBe("a-shared-secret");
+        expect(await keyOn("http://[fd00::6]:8080", "[fd00::5]")).toBeNull();
+    });
+
     it("withholds it from a listed host when the URL carries a user name, and keeps https as it was", async () => {
         expect(await keyOn("http://user:pw@api:8080", "api")).toBeNull();
         expect(await keyOn("https://cms.example", "api")).toBe("a-shared-secret");
@@ -452,6 +480,33 @@ describe("a redemption sends the renderer key only on a channel that protects it
     it("withholds it from plain http anywhere else, a container name included", async () => {
         expect(await keyOn("http://barakocms-cms-api-1:8080")).toBeNull();
         expect(await keyOn("http://10.0.0.5:5000")).toBeNull();
+    });
+
+    it("sends no request at all to a plain http host that is neither loopback nor listed, and answers as for an unreachable CMS", async () => {
+        const fetcher = answer(200, { expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+        vi.stubGlobal("fetch", fetcher);
+        for (const trusted of ["", "other", "api.example.com"]) {
+            vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", trusted);
+            const config = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl: "http://api.example.com:8080" });
+            expect(await redeemShareLink(config, "share-key-for-tests-0123456789")).toEqual(trusted === "api.example.com" ? { kind: "valid", expiresAt: expect.any(Number) } : { kind: "failed" });
+            expect(await openShareLink(config, "share-key-for-tests-0123456789")).toEqual({ kind: "failed" });
+        }
+        // Only the listed host was asked, and only by redeem: open answered with a body that is not an open answer.
+        expect(fetcher.mock.calls.map((c) => String(c[0]))).toEqual([
+            "http://api.example.com:8080/api/public/site/share-links/redeem",
+            "http://api.example.com:8080/api/public/site/share-links/open",
+        ]);
+    });
+
+    it("sends the link key in the body to a listed host, for a redemption and for opening a link", async () => {
+        vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", "api");
+        const fetcher = answer(200, { scope: "site", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+        vi.stubGlobal("fetch", fetcher);
+        const config = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl: "http://api:8080" });
+        expect(await redeemShareLink(config, "share-key-for-tests-0123456789")).toMatchObject({ kind: "valid" });
+        expect(await openShareLink(config, "share-key-for-tests-0123456789")).toMatchObject({ kind: "site" });
+        expect(fetcher.mock.calls).toHaveLength(2);
+        for (const call of fetcher.mock.calls) expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({ key: "share-key-for-tests-0123456789" });
     });
 
     it("sends it to a container name once CMS_TRUSTED_HTTP_HOSTS lists it, and to no other", async () => {
