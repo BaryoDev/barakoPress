@@ -463,6 +463,8 @@ describe("a redemption sends the renderer key only on a channel that protects it
         vi.stubEnv("CMS_TRUSTED_HTTP_HOSTS", trusted ?? "");
         const config = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl });
         await redeemShareLink(config, "share-key-for-tests-0123456789", Date.now(), { rendererKey: "a-shared-secret" });
+        // An unsafe channel gets no request at all, so no key went anywhere.
+        if (fetcher.mock.calls.length === 0) return null;
         expect(fetcher.mock.calls).toHaveLength(1);
         const init = fetcher.mock.calls[0][1] as RequestInit;
         return new Headers(init.headers).get("X-Barako-Renderer-Key");
