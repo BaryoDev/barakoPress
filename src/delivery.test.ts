@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { defineConfig } from "./config.js";
 import {
     bySlug,
@@ -15,6 +15,7 @@ import {
     semantic,
     speaksPagesContract,
     tenantForHost,
+    withViewerToken,
 } from "./delivery.js";
 
 const config = defineConfig({
@@ -71,6 +72,7 @@ describe("semantic", () => {
     });
 
     it("gives back nothing when the CMS is unreachable", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         vi.stubGlobal(
             "fetch",
             vi.fn(async () => {
@@ -79,6 +81,7 @@ describe("semantic", () => {
         );
 
         await expect(semantic(config, "post", "deploying with docker", 4)).resolves.toEqual([]);
+        warn.mockRestore();
     });
 
     it("does not spend a request on a query the API would refuse", async () => {
@@ -99,6 +102,261 @@ describe("semantic", () => {
         // The API clamps to 20 itself. Asking for 50 anyway is a request that says one thing and
         // means another, and it is the sort of thing a later reader trusts.
         expect(String(fetchMock.mock.calls[0][0])).toContain("limit=20");
+    });
+});
+
+/*
+ * A CMS that is busy. 429 with `Retry-After: 1` means too many searches at once, and is tried once more
+ * after the wait. 503 with `Retry-After: 30` means one search ran past the database limit, and is not
+ * waited out. Time is faked in these, so nothing here waits.
+ */
+describe("semantic when the CMS is busy", () => {
+    const QUERY = "needle-in-the-query";
+    const hit = { contentType: "post", slug: "a", title: "A", score: 0.9 };
+    const hits = { results: [hit], count: 1, query: QUERY };
+    const none = { results: [], count: 0, query: QUERY };
+
+    /** One response per call, in order (the last repeats), built fresh each time since a body is read once. */
+    function sequence(...steps: Array<{ status: number; body?: unknown; retryAfter?: string } | Error>) {
+        let call = 0;
+        return vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+            const step = steps[Math.min(call++, steps.length - 1)];
+            if (step instanceof Error) throw step;
+            const headers: Record<string, string> = { "cache-control": "no-store" };
+            if (step.retryAfter !== undefined) headers["retry-after"] = step.retryAfter;
+            return new Response(JSON.stringify(step.body ?? {}), { status: step.status, headers });
+        });
+    }
+
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+    let warn: MockInstance<typeof console.warn>;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const logged = () => warn.mock.calls.map((c) => String(c[0]));
+
+    it("returns the hits after a 429 and a 200, with two requests", async () => {
+        const fetchMock = sequence({ status: 429, retryAfter: "1" }, { status: 200, body: hits });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const pending = semantic(config, "post", QUERY, 4);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        await expect(pending).resolves.toEqual([hit]);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("returns nothing after two 429s, with two requests and one log line", async () => {
+        const fetchMock = sequence({ status: 429, retryAfter: "1" });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const pending = semantic(config, "post", QUERY, 4);
+        await vi.advanceTimersByTimeAsync(5000);
+
+        await expect(pending).resolves.toEqual([]);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(logged()).toHaveLength(1);
+        expect(logged()[0]).toContain('"post"');
+        expect(logged()[0]).toContain("429");
+        expect(logged()[0]).not.toContain(QUERY);
+    });
+
+    it("returns nothing after a 503 without waiting, with one request and one log line", async () => {
+        const fetchMock = sequence({ status: 503, retryAfter: "30" }, { status: 200, body: hits });
+        vi.stubGlobal("fetch", fetchMock);
+
+        // No timer advance: a 503 must come back on its own, not after the 30 seconds it asks for.
+        await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(logged()).toHaveLength(1);
+        expect(logged()[0]).toContain("503");
+        expect(logged()[0]).not.toContain(QUERY);
+    });
+
+    it("does not retry or log a 404, the type or module that is not there", async () => {
+        const fetchMock = sequence({ status: 404 }, { status: 200, body: hits });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(semantic(config, "doc", QUERY, 4)).resolves.toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("does not log an empty list the CMS answered", async () => {
+        vi.stubGlobal("fetch", sequence({ status: 200, body: none }));
+
+        await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("does not retry a 500 or an unreachable CMS, and logs each once without the query", async () => {
+        for (const step of [{ status: 500 }, new Error(`ECONNREFUSED while asking for ${QUERY}`)]) {
+            warn.mockClear();
+            const fetchMock = sequence(step, { status: 200, body: hits });
+            vi.stubGlobal("fetch", fetchMock);
+
+            await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(logged()).toHaveLength(1);
+            expect(logged()[0]).not.toContain(QUERY);
+        }
+    });
+
+    describe("the wait before the retry", () => {
+        /** Starts a search that gets a 429 with this header, and says how many milliseconds passed before the second request. */
+        async function waited(retryAfter: string | undefined): Promise<number> {
+            const fetchMock = sequence({ status: 429, retryAfter }, { status: 200, body: hits });
+            vi.stubGlobal("fetch", fetchMock);
+            const pending = semantic(config, "post", QUERY, 4);
+            await flush();
+            let elapsed = 0;
+            while (fetchMock.mock.calls.length < 2 && elapsed < 10_000) {
+                await vi.advanceTimersByTimeAsync(1);
+                elapsed++;
+            }
+            await expect(pending).resolves.toEqual([hit]);
+            return elapsed;
+        }
+
+        it("is one second when the header is missing", async () => {
+            expect(await waited(undefined)).toBe(1000);
+        });
+
+        it("is the header's seconds", async () => {
+            expect(await waited("2")).toBe(2000);
+        });
+
+        it("is none for zero", async () => {
+            expect(await waited("0")).toBe(0);
+        });
+
+        it("is capped when the header asks for more", async () => {
+            expect(await waited("3600")).toBe(2000);
+            expect(await waited("99999999999999999999999")).toBe(2000);
+        });
+
+        it("is one second for the date form", async () => {
+            expect(await waited("Wed, 21 Oct 2099 07:28:00 GMT")).toBe(1000);
+        });
+
+        it.each(["", "soon", "-5", "1.5", "2s"])("is one second for an unreadable value (%j)", async (value) => {
+            expect(await waited(value)).toBe(1000);
+        });
+    });
+
+    it("reads Retry-After from a read made as a signed-in viewer too", async () => {
+        const secure = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl: "https://cms.example" });
+        const fetchMock = sequence({ status: 429, retryAfter: "2" }, { status: 200, body: hits });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const pending = withViewerToken("viewer-token", () => semantic(secure, "post", QUERY, 4));
+        await flush();
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await expect(pending).resolves.toEqual([hit]);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not let a search that is waiting to retry hold a slot", async () => {
+        // Four searches are refused and wait 2 seconds. A fifth, queued behind them, must be sent when the
+        // refusals come back, not after the waits.
+        const fetchMock = sequence(
+            { status: 429, retryAfter: "2" },
+            { status: 429, retryAfter: "2" },
+            { status: 429, retryAfter: "2" },
+            { status: 429, retryAfter: "2" },
+            { status: 200, body: hits },
+        );
+        vi.stubGlobal("fetch", fetchMock);
+
+        const all = Promise.all([1, 2, 3, 4, 5].map((n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(5);
+
+        await vi.advanceTimersByTimeAsync(2000);
+        const results = await all;
+        expect(fetchMock).toHaveBeenCalledTimes(9);
+        expect(results.flat()).toHaveLength(5);
+    });
+
+    describe("searches in flight", () => {
+        /** A fetch that answers when the test says so, and counts how many are open. */
+        function held() {
+            const open: Array<(r: Response | Error) => void> = [];
+            let active = 0;
+            let most = 0;
+            let started = 0;
+            const fetchMock = vi.fn(
+                (_url: string | URL | Request, _init?: RequestInit) =>
+                    new Promise<Response>((resolve, reject) => {
+                        started++;
+                        active++;
+                        most = Math.max(most, active);
+                        open.push((r) => {
+                            active--;
+                            if (r instanceof Error) reject(r);
+                            else resolve(r);
+                        });
+                    }),
+            );
+            return { fetchMock, open, started: () => started, most: () => most };
+        }
+
+        const reply = () => new Response(JSON.stringify(hits), { status: 200 });
+
+        it("never has more than 4 in flight when 20 are started together, and all 20 finish", async () => {
+            vi.useRealTimers();
+            const h = held();
+            vi.stubGlobal("fetch", h.fetchMock);
+
+            const all = Promise.all(Array.from({ length: 20 }, (_, n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
+
+            for (let done = 0; done < 20; done++) {
+                await vi.waitFor(() => expect(h.open.length).toBeGreaterThan(0));
+                h.open.shift()!(reply());
+            }
+
+            const results = await all;
+            expect(results).toHaveLength(20);
+            expect(results.every((r) => r.length === 1)).toBe(true);
+            expect(h.started()).toBe(20);
+            expect(h.most()).toBe(4);
+        });
+
+        it("frees the slot of a search that fails", async () => {
+            vi.useRealTimers();
+            const h = held();
+            vi.stubGlobal("fetch", h.fetchMock);
+
+            const all = Promise.all(Array.from({ length: 5 }, (_, n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
+            await vi.waitFor(() => expect(h.started()).toBe(4));
+
+            h.open.shift()!(new Error("ECONNRESET"));
+            await vi.waitFor(() => expect(h.started()).toBe(5));
+
+            while (h.open.length > 0) h.open.shift()!(reply());
+            const results = await all;
+            expect(results.map((r) => r.length).sort()).toEqual([0, 1, 1, 1, 1]);
+            expect(h.most()).toBe(4);
+        });
     });
 });
 
