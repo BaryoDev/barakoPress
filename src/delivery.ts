@@ -67,9 +67,17 @@ export class CmsError extends Error {
         readonly status: number,
         /** The start of a 404's body, kept to tell a refused tenant apart (see `refusesTenant`). */
         readonly body?: string,
+        /** A 429 or 503's `Retry-After` header as sent, unparsed. Only `semantic` reads it. */
+        readonly retryAfter?: string,
     ) {
         super(`${path} answered ${status}`);
     }
+}
+
+/** A non-success answer as an error, keeping the `Retry-After` of one that asks the caller to come back. */
+function refused(path: string, res: Response): CmsError {
+    const asksToWait = res.status === 429 || res.status === 503;
+    return new CmsError(path, res.status, undefined, asksToWait ? (res.headers.get("retry-after") ?? undefined) : undefined);
 }
 
 /*
@@ -568,7 +576,7 @@ async function read<T>(config: PressConfig, path: string, opts: ReadOptions): Pr
         });
         noteDeliveryContract(config, res);
         if (res.status === 404) throw new CmsError(path, 404, (await res.text()).slice(0, 200));
-        if (!res.ok) throw new CmsError(path, res.status);
+        if (!res.ok) throw refused(path, res);
         const text = await res.text();
         const value = JSON.parse(text) as T;
         if (declaredNoStore(res)) {
@@ -649,7 +657,7 @@ async function getPrivate<T>(config: PressConfig, path: string, token: string): 
     });
     noteDeliveryContract(config, res);
     if (res.status === 404) throw new CmsError(path, 404, (await res.text()).slice(0, 200));
-    if (!res.ok) throw new CmsError(path, res.status);
+    if (!res.ok) throw refused(path, res);
     return (await res.json()) as T;
 }
 
@@ -1383,16 +1391,82 @@ export async function semantic(
         limit: String(Math.max(1, Math.min(limit, MAX_SEMANTIC_LIMIT))),
     });
 
-    try {
-        const res = await get<SemanticResponse>(
-            config,
-            `/api/public/${encodeURIComponent(type)}/semantic?${params}`,
-            { type },
-        );
-        return Array.isArray(res.results) ? res.results : [];
-    } catch {
-        return [];
+    const path = `/api/public/${encodeURIComponent(type)}/semantic?${params}`;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const res = await inSemanticSlot(() => get<SemanticResponse>(config, path, { type }));
+            return Array.isArray(res.results) ? res.results : [];
+        } catch (e) {
+            // One more try, and only for the refusal that means "too many at once". The wait is outside
+            // the slot, so a search that is waiting does not keep another one out.
+            if (attempt === 0 && e instanceof CmsError && e.status === 429) {
+                await pause(retryWaitMs(e.retryAfter));
+                continue;
+            }
+            dropped(type, e);
+            return [];
+        }
     }
+}
+
+/*
+ * How `semantic` treats a CMS that is busy.
+ *
+ * A static build or a revalidation burst renders many posts at once, and each one asks for its related
+ * band. A CMS that limits searches in flight answers the extra ones 429 with `Retry-After`, and one
+ * that ran a search past its time limit answers 503 with a long `Retry-After`. So at most
+ * SEMANTIC_MAX_IN_FLIGHT searches are sent at a time from one process, a 429 is tried once more after
+ * the wait it names (capped, since a visitor or a build is waiting on this page), and a 503 is not
+ * waited out: 30 seconds inside a render is worse than a page without the band.
+ */
+const SEMANTIC_MAX_IN_FLIGHT = 4;
+/** Used when a 429 carries no readable `Retry-After`. */
+const SEMANTIC_RETRY_DEFAULT_MS = 1000;
+/** The longest a render waits before the one retry, whatever the header asks for. */
+const SEMANTIC_RETRY_MAX_MS = 2000;
+
+let semanticInFlight = 0;
+const semanticQueue: Array<() => void> = [];
+
+/**
+ * Runs `fn` when fewer than SEMANTIC_MAX_IN_FLIGHT searches are running, in the order asked. A finished
+ * or failed `fn` hands its slot straight to the next in line, so a slot is never lost to a rejection.
+ * Nothing is awaited while a slot is held except `fn` itself, so slots cannot wait on each other.
+ */
+async function inSemanticSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (semanticInFlight < SEMANTIC_MAX_IN_FLIGHT) semanticInFlight++;
+    else await new Promise<void>((resolve) => semanticQueue.push(resolve));
+    try {
+        return await fn();
+    } finally {
+        const next = semanticQueue.shift();
+        if (next) next();
+        else semanticInFlight--;
+    }
+}
+
+/** `Retry-After` in its seconds form, in milliseconds and capped. A date, a negative or anything else is the default. */
+function retryWaitMs(header: string | undefined): number {
+    const raw = header?.trim() ?? "";
+    if (!/^\d+$/.test(raw)) return SEMANTIC_RETRY_DEFAULT_MS;
+    return Math.min(Number(raw) * 1000, SEMANTIC_RETRY_MAX_MS);
+}
+
+function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * One line when a band is left empty for a reason other than "there is nothing to show". A 404 is the
+ * module or the type not being there, which is normal, and Next's own control flow errors are not
+ * failures. The query is never written, and neither is an error's message, since a `CmsError` message
+ * carries the request path and with it the query.
+ */
+function dropped(type: string, e: unknown): void {
+    if (e instanceof CmsError && e.status === 404) return;
+    if (e && typeof e === "object" && "digest" in e) return;
+    const why = e instanceof CmsError ? `answered ${e.status}` : "got no usable answer";
+    console.warn(`cms: semantic search for type "${type}" ${why}, leaving the related band empty`);
 }
 
 /*
