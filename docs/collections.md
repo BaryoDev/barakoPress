@@ -528,6 +528,12 @@ as 1 second. A longer wait, a 503, a second refusal and any other error leave th
 one warning with the type and, when the CMS answered, the status, never the query. A 404 writes
 nothing. A page drawn without its band keeps that until it is next rendered.
 
+A deployment that serves several sites (`sites`) keeps the last good answer of every read. There, a
+429 or 503 on a search that has a kept answer is answered with it, as for any other read: the band
+shows those posts, nothing is asked again, and the line written is the kept answer's own, which names
+the request path and so the search text. The retry and the warning above apply when there is no kept
+answer.
+
 The post being read is its own closest match, so the fetch asks for more than it renders and drops
 itself. A hit with no slug is dropped too, because there is nothing to link it to.
 
