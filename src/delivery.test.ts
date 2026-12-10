@@ -209,6 +209,18 @@ describe("semantic when the CMS is busy", () => {
         expect(logged()[0]).not.toContain(QUERY);
     });
 
+    it("does not retry a 503 even when it asks for a short wait", async () => {
+        const fetchMock = sequence({ status: 503, retryAfter: "1" }, { status: 200, body: hits });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(logged()).toHaveLength(1);
+        expect(logged()[0]).toContain("503");
+    });
+
     it("does not retry or log a 404, the type or module that is not there", async () => {
         const fetchMock = sequence({ status: 404 }, { status: 200, body: hits });
         vi.stubGlobal("fetch", fetchMock);
