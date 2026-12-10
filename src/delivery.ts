@@ -1376,13 +1376,24 @@ export interface SemanticResponse {
 /** The API clamps this itself. It is repeated here so a caller asking for 50 sends a legal request. */
 const MAX_SEMANTIC_LIMIT = 20;
 
+/** The API answers 400 for a query over this many characters (UTF-16 units, after trimming). */
+const MAX_SEMANTIC_QUERY = 500;
+
+/** At most MAX_SEMANTIC_QUERY units, without ending on half of a surrogate pair. */
+function clampQuery(q: string): string {
+    if (q.length <= MAX_SEMANTIC_QUERY) return q;
+    const high = q.charCodeAt(MAX_SEMANTIC_QUERY - 1);
+    const end = high >= 0xd800 && high <= 0xdbff ? MAX_SEMANTIC_QUERY - 1 : MAX_SEMANTIC_QUERY;
+    return q.slice(0, end).trimEnd();
+}
+
 export async function semantic(
     config: PressConfig,
     type: string,
     query: string,
     limit: number,
 ): Promise<SemanticHit[]> {
-    const q = query.trim();
+    const q = clampQuery(query.trim());
     // The API answers empty under two characters. Not spending a request to be told that.
     if (q.length < 2) return [];
 
@@ -1392,16 +1403,20 @@ export async function semantic(
     });
 
     const path = `/api/public/${encodeURIComponent(type)}/semantic?${params}`;
+    const startedAt = Date.now();
     for (let attempt = 0; ; attempt++) {
         try {
-            const res = await inSemanticSlot(() => get<SemanticResponse>(config, path, { type }));
+            const res = await get<SemanticResponse>(config, path, { type });
             return Array.isArray(res.results) ? res.results : [];
         } catch (e) {
-            // One more try, and only for the refusal that means "too many at once". The wait is outside
-            // the slot, so a search that is waiting does not keep another one out.
+            // One more try, and only for a 429 that asks for a short wait. The time already spent counts,
+            // so one call takes at most about twice the request timeout.
             if (attempt === 0 && e instanceof CmsError && e.status === 429) {
-                await pause(retryWaitMs(e.retryAfter));
-                continue;
+                const wait = retryWaitMs(e.retryAfter);
+                if (wait !== null && Date.now() - startedAt + wait < config.cmsTimeoutMs) {
+                    await pause(wait);
+                    continue;
+                }
             }
             dropped(type, e);
             return [];
@@ -1412,44 +1427,24 @@ export async function semantic(
 /*
  * How `semantic` treats a CMS that is busy.
  *
- * A static build or a revalidation burst renders many posts at once, and each one asks for its related
- * band. A CMS that limits searches in flight answers the extra ones 429 with `Retry-After`, and one
- * that ran a search past its time limit answers 503 with a long `Retry-After`. So at most
- * SEMANTIC_MAX_IN_FLIGHT searches are sent at a time from one process, a 429 is tried once more after
- * the wait it names (capped, since a visitor or a build is waiting on this page), and a 503 is not
- * waited out: 30 seconds inside a render is worse than a page without the band.
+ * A static build or a revalidation burst renders many posts at once. A CMS that limits searches in
+ * flight answers the extra ones 429 with `Retry-After: 1`, so a 429 asking for 2 seconds or less is
+ * tried once more after that wait. The CMS's ordinary per address limit also answers 429, with
+ * `Retry-After: 60`, the whole window. Asking again after 2 seconds only earns a second refusal, so a
+ * longer wait is given up on at once, as is a 503 (a search past the database time limit, with a long
+ * `Retry-After`): half a minute inside a render is worse than a page without the band.
  */
-const SEMANTIC_MAX_IN_FLIGHT = 4;
-/** Used when a 429 carries no readable `Retry-After`. */
+/** Used when a 429 carries no `Retry-After`, or one that is not a number of seconds. */
 const SEMANTIC_RETRY_DEFAULT_MS = 1000;
-/** The longest a render waits before the one retry, whatever the header asks for. */
-const SEMANTIC_RETRY_MAX_MS = 2000;
+/** The longest `Retry-After`, in seconds, that is waited out. A longer one is not retried. */
+const SEMANTIC_RETRY_MAX_SECONDS = 2;
 
-let semanticInFlight = 0;
-const semanticQueue: Array<() => void> = [];
-
-/**
- * Runs `fn` when fewer than SEMANTIC_MAX_IN_FLIGHT searches are running, in the order asked. A finished
- * or failed `fn` hands its slot straight to the next in line, so a slot is never lost to a rejection.
- * Nothing is awaited while a slot is held except `fn` itself, so slots cannot wait on each other.
- */
-async function inSemanticSlot<T>(fn: () => Promise<T>): Promise<T> {
-    if (semanticInFlight < SEMANTIC_MAX_IN_FLIGHT) semanticInFlight++;
-    else await new Promise<void>((resolve) => semanticQueue.push(resolve));
-    try {
-        return await fn();
-    } finally {
-        const next = semanticQueue.shift();
-        if (next) next();
-        else semanticInFlight--;
-    }
-}
-
-/** `Retry-After` in its seconds form, in milliseconds and capped. A date, a negative or anything else is the default. */
-function retryWaitMs(header: string | undefined): number {
+/** How long to wait before the one retry, or null for a header that asks for more than that is worth. */
+function retryWaitMs(header: string | undefined): number | null {
     const raw = header?.trim() ?? "";
     if (!/^\d+$/.test(raw)) return SEMANTIC_RETRY_DEFAULT_MS;
-    return Math.min(Number(raw) * 1000, SEMANTIC_RETRY_MAX_MS);
+    const seconds = Number(raw);
+    return seconds > SEMANTIC_RETRY_MAX_SECONDS ? null : seconds * 1000;
 }
 
 function pause(ms: number): Promise<void> {
