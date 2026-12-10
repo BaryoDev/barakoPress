@@ -521,11 +521,11 @@ deliverable answers 404, a module installed but not enabled answers an empty lis
 unreachable CMS throws. All four end the same way: an empty array, no band, no heading, no empty
 state. The reader of a site without the module never learns the feature exists.
 
-A CMS that has too many searches in flight answers 429 with `Retry-After`. Press waits that many
-seconds, at most 2, and asks once more, and it sends at most 4 searches at a time from one process, so a
-build that draws many posts does not send them all at once. A 503, a second refusal and any other
-error leave the band empty and write one warning with the type and the status, never the query. A page
-drawn without its band keeps that until it is next rendered.
+A CMS that is busy answers a search with 429 and `Retry-After`. When the wait is 2 seconds or less (1
+second if the header is missing), Press waits that long and asks once more. A longer wait, a 503, a
+second refusal and any other error leave the band empty and write one warning with the type and, when
+the CMS answered, the status, never the query. A 404 writes nothing. A page drawn without its band
+keeps that until it is next rendered.
 
 The post being read is its own closest match, so the fetch asks for more than it renders and drops
 itself. A hit with no slug is dropped too, because there is nothing to link it to.
