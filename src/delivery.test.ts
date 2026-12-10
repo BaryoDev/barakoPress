@@ -118,6 +118,19 @@ describe("semantic", () => {
         expect(second).toBe(`${"a".repeat(498)}\u{1F600}`);
     });
 
+    it("trims what is left after the cut, and sends nothing when under two characters remain", async () => {
+        const fetchMock = answer(200, { results: [], count: 0, query: "x" });
+        vi.stubGlobal("fetch", fetchMock);
+
+        // The cut falls in the run of spaces, which are then trimmed off.
+        await semantic(config, "post", `ab${" ".repeat(600)}more text`, 4);
+        expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("q")).toBe("ab");
+
+        // One character is left after the cut and the trim, so there is nothing to ask.
+        await semantic(config, "post", `a${" ".repeat(600)}more text`, 4);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it("sends a limit the API will accept", async () => {
         const fetchMock = answer(200, { results: [], count: 0, query: "x" });
         vi.stubGlobal("fetch", fetchMock);
