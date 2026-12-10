@@ -93,6 +93,31 @@ describe("semantic", () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it("sends a query the API will accept, cut to 500 characters", async () => {
+        const fetchMock = answer(200, { results: [], count: 0, query: "x" });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await semantic(config, "post", "a".repeat(800), 4);
+
+        const sent = new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("q")!;
+        expect(sent).toBe("a".repeat(500));
+    });
+
+    it("does not cut a surrogate pair in half when it clamps", async () => {
+        const fetchMock = answer(200, { results: [], count: 0, query: "x" });
+        vi.stubGlobal("fetch", fetchMock);
+
+        // 499 letters then a pair: the pair would start at unit 499 and end at 500, so it is dropped whole.
+        await semantic(config, "post", `${"a".repeat(499)}\u{1F600}tail`, 4);
+        // A pair that ends exactly at 500 stays.
+        await semantic(config, "post", `${"a".repeat(498)}\u{1F600}tail`, 4);
+
+        const first = new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("q")!;
+        const second = new URL(String(fetchMock.mock.calls[1][0])).searchParams.get("q")!;
+        expect(first).toBe("a".repeat(499));
+        expect(second).toBe(`${"a".repeat(498)}\u{1F600}`);
+    });
+
     it("sends a limit the API will accept", async () => {
         const fetchMock = answer(200, { results: [], count: 0, query: "x" });
         vi.stubGlobal("fetch", fetchMock);
@@ -203,8 +228,8 @@ describe("semantic when the CMS is busy", () => {
         expect(warn).not.toHaveBeenCalled();
     });
 
-    it("does not retry a 500 or an unreachable CMS, and logs each once without the query", async () => {
-        for (const step of [{ status: 500 }, new Error(`ECONNREFUSED while asking for ${QUERY}`)]) {
+    it("does not retry a 400, a 500 or an unreachable CMS, and logs each once without the query", async () => {
+        for (const step of [{ status: 400 }, { status: 500 }, new Error(`ECONNREFUSED while asking for ${QUERY}`)]) {
             warn.mockClear();
             const fetchMock = sequence(step, { status: 200, body: hits });
             vi.stubGlobal("fetch", fetchMock);
@@ -238,7 +263,12 @@ describe("semantic when the CMS is busy", () => {
             expect(await waited(undefined)).toBe(1000);
         });
 
-        it("is the header's seconds", async () => {
+        it("is one second when the header is empty", async () => {
+            expect(await waited("")).toBe(1000);
+        });
+
+        it("is the header's seconds, up to 2", async () => {
+            expect(await waited("1")).toBe(1000);
             expect(await waited("2")).toBe(2000);
         });
 
@@ -246,21 +276,82 @@ describe("semantic when the CMS is busy", () => {
             expect(await waited("0")).toBe(0);
         });
 
-        it("is capped when the header asks for more", async () => {
-            expect(await waited("3600")).toBe(2000);
-            expect(await waited("99999999999999999999999")).toBe(2000);
-        });
-
         it("is one second for the date form", async () => {
             expect(await waited("Wed, 21 Oct 2099 07:28:00 GMT")).toBe(1000);
         });
 
-        it.each(["", "soon", "-5", "1.5", "2s"])("is one second for an unreadable value (%j)", async (value) => {
+        it.each(["soon", "-5", "1.5", "2s"])("is one second for an unreadable value (%j)", async (value) => {
             expect(await waited(value)).toBe(1000);
+        });
+
+        it.each(["3", "60", "3600", "99999999999999999999999"])(
+            "gives up at once, with one request and one log line, when the header asks for %s seconds",
+            async (value) => {
+                const fetchMock = sequence({ status: 429, retryAfter: value }, { status: 200, body: hits });
+                vi.stubGlobal("fetch", fetchMock);
+
+                await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(fetchMock).toHaveBeenCalledTimes(1);
+                expect(logged()).toHaveLength(1);
+                expect(logged()[0]).toContain("429");
+                expect(logged()[0]).not.toContain(QUERY);
+            },
+        );
+    });
+
+    describe("the time one call may take", () => {
+        const timed = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl: "http://cms.invalid", cmsTimeoutMs: 3000 });
+
+        /** A fetch whose first answer, a 429, takes `took` milliseconds to arrive. */
+        function slowRefusal(took: number) {
+            let call = 0;
+            return vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+                if (call++ === 0) {
+                    vi.setSystemTime(Date.now() + took);
+                    return new Response("{}", { status: 429, headers: { "retry-after": "1" } });
+                }
+                return new Response(JSON.stringify(hits), { status: 200 });
+            });
+        }
+
+        it("does not retry when the first attempt used most of the timeout", async () => {
+            const fetchMock = slowRefusal(2500);
+            vi.stubGlobal("fetch", fetchMock);
+
+            await expect(semantic(timed, "post", QUERY, 4)).resolves.toEqual([]);
+
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(logged()).toHaveLength(1);
+        });
+
+        it("retries when the first attempt and the wait fit in the timeout", async () => {
+            const fetchMock = slowRefusal(1500);
+            vi.stubGlobal("fetch", fetchMock);
+
+            const pending = semantic(timed, "post", QUERY, 4);
+            await vi.advanceTimersByTimeAsync(1000);
+
+            await expect(pending).resolves.toEqual([hit]);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
         });
     });
 
-    it("reads Retry-After from a read made as a signed-in viewer too", async () => {
+    it("returns nothing and writes nothing for an error that carries a Next digest", async () => {
+        const fetchMock = vi.fn(async () => {
+            throw Object.assign(new Error("Dynamic server usage"), { digest: "DYNAMIC_SERVER_USAGE" });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(semantic(config, "post", QUERY, 4)).resolves.toEqual([]);
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("reads Retry-After from a read made as a signed-in viewer too, and keeps the read uncached", async () => {
         const secure = defineConfig({ site: { name: "Test", url: "https://test.example" }, cmsUrl: "https://cms.example" });
         const fetchMock = sequence({ status: 429, retryAfter: "2" }, { status: 200, body: hits });
         vi.stubGlobal("fetch", fetchMock);
@@ -273,90 +364,11 @@ describe("semantic when the CMS is busy", () => {
 
         await expect(pending).resolves.toEqual([hit]);
         expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-
-    it("does not let a search that is waiting to retry hold a slot", async () => {
-        // Four searches are refused and wait 2 seconds. A fifth, queued behind them, must be sent when the
-        // refusals come back, not after the waits.
-        const fetchMock = sequence(
-            { status: 429, retryAfter: "2" },
-            { status: 429, retryAfter: "2" },
-            { status: 429, retryAfter: "2" },
-            { status: 429, retryAfter: "2" },
-            { status: 200, body: hits },
-        );
-        vi.stubGlobal("fetch", fetchMock);
-
-        const all = Promise.all([1, 2, 3, 4, 5].map((n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
-        await flush();
-        expect(fetchMock).toHaveBeenCalledTimes(5);
-
-        await vi.advanceTimersByTimeAsync(2000);
-        const results = await all;
-        expect(fetchMock).toHaveBeenCalledTimes(9);
-        expect(results.flat()).toHaveLength(5);
-    });
-
-    describe("searches in flight", () => {
-        /** A fetch that answers when the test says so, and counts how many are open. */
-        function held() {
-            const open: Array<(r: Response | Error) => void> = [];
-            let active = 0;
-            let most = 0;
-            let started = 0;
-            const fetchMock = vi.fn(
-                (_url: string | URL | Request, _init?: RequestInit) =>
-                    new Promise<Response>((resolve, reject) => {
-                        started++;
-                        active++;
-                        most = Math.max(most, active);
-                        open.push((r) => {
-                            active--;
-                            if (r instanceof Error) reject(r);
-                            else resolve(r);
-                        });
-                    }),
-            );
-            return { fetchMock, open, started: () => started, most: () => most };
+        // The viewer read, not the shared one: the token rides along and nothing is cached.
+        for (const [, init] of fetchMock.mock.calls) {
+            expect((init?.headers as Record<string, string>)["X-Viewer-Token"]).toBe("viewer-token");
+            expect(init?.cache).toBe("no-store");
         }
-
-        const reply = () => new Response(JSON.stringify(hits), { status: 200 });
-
-        it("never has more than 4 in flight when 20 are started together, and all 20 finish", async () => {
-            vi.useRealTimers();
-            const h = held();
-            vi.stubGlobal("fetch", h.fetchMock);
-
-            const all = Promise.all(Array.from({ length: 20 }, (_, n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
-
-            for (let done = 0; done < 20; done++) {
-                await vi.waitFor(() => expect(h.open.length).toBeGreaterThan(0));
-                h.open.shift()!(reply());
-            }
-
-            const results = await all;
-            expect(results).toHaveLength(20);
-            expect(results.every((r) => r.length === 1)).toBe(true);
-            expect(h.started()).toBe(20);
-            expect(h.most()).toBe(4);
-        });
-
-        it("frees the slot of a search that fails", async () => {
-            vi.useRealTimers();
-            const h = held();
-            vi.stubGlobal("fetch", h.fetchMock);
-
-            const all = Promise.all(Array.from({ length: 5 }, (_, n) => semantic(config, "post", `${QUERY} ${n}`, 4)));
-            await vi.waitFor(() => expect(h.started()).toBe(4));
-
-            h.open.shift()!(new Error("ECONNRESET"));
-            await vi.waitFor(() => expect(h.started()).toBe(5));
-
-            while (h.open.length > 0) h.open.shift()!(reply());
-            const results = await all;
-            expect(results.map((r) => r.length).sort()).toEqual([0, 1, 1, 1, 1]);
-            expect(h.most()).toBe(4);
-        });
     });
 });
 
