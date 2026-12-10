@@ -67,9 +67,17 @@ export class CmsError extends Error {
         readonly status: number,
         /** The start of a 404's body, kept to tell a refused tenant apart (see `refusesTenant`). */
         readonly body?: string,
+        /** A 429 or 503's `Retry-After` header as sent, unparsed. Only `semantic` reads it. */
+        readonly retryAfter?: string,
     ) {
         super(`${path} answered ${status}`);
     }
+}
+
+/** A non-success answer as an error, keeping the `Retry-After` of one that asks the caller to come back. */
+function refused(path: string, res: Response): CmsError {
+    const asksToWait = res.status === 429 || res.status === 503;
+    return new CmsError(path, res.status, undefined, asksToWait ? (res.headers.get("retry-after") ?? undefined) : undefined);
 }
 
 /*
@@ -568,7 +576,7 @@ async function read<T>(config: PressConfig, path: string, opts: ReadOptions): Pr
         });
         noteDeliveryContract(config, res);
         if (res.status === 404) throw new CmsError(path, 404, (await res.text()).slice(0, 200));
-        if (!res.ok) throw new CmsError(path, res.status);
+        if (!res.ok) throw refused(path, res);
         const text = await res.text();
         const value = JSON.parse(text) as T;
         if (declaredNoStore(res)) {
@@ -649,7 +657,7 @@ async function getPrivate<T>(config: PressConfig, path: string, token: string): 
     });
     noteDeliveryContract(config, res);
     if (res.status === 404) throw new CmsError(path, 404, (await res.text()).slice(0, 200));
-    if (!res.ok) throw new CmsError(path, res.status);
+    if (!res.ok) throw refused(path, res);
     return (await res.json()) as T;
 }
 
@@ -1368,13 +1376,24 @@ export interface SemanticResponse {
 /** The API clamps this itself. It is repeated here so a caller asking for 50 sends a legal request. */
 const MAX_SEMANTIC_LIMIT = 20;
 
+/** The API answers 400 for a query over this many characters (UTF-16 units, after trimming). */
+const MAX_SEMANTIC_QUERY = 500;
+
+/** At most MAX_SEMANTIC_QUERY units, without ending on half of a surrogate pair. */
+function clampQuery(q: string): string {
+    if (q.length <= MAX_SEMANTIC_QUERY) return q;
+    const high = q.charCodeAt(MAX_SEMANTIC_QUERY - 1);
+    const end = high >= 0xd800 && high <= 0xdbff ? MAX_SEMANTIC_QUERY - 1 : MAX_SEMANTIC_QUERY;
+    return q.slice(0, end).trimEnd();
+}
+
 export async function semantic(
     config: PressConfig,
     type: string,
     query: string,
     limit: number,
 ): Promise<SemanticHit[]> {
-    const q = query.trim();
+    const q = clampQuery(query.trim());
     // The API answers empty under two characters. Not spending a request to be told that.
     if (q.length < 2) return [];
 
@@ -1383,16 +1402,66 @@ export async function semantic(
         limit: String(Math.max(1, Math.min(limit, MAX_SEMANTIC_LIMIT))),
     });
 
-    try {
-        const res = await get<SemanticResponse>(
-            config,
-            `/api/public/${encodeURIComponent(type)}/semantic?${params}`,
-            { type },
-        );
-        return Array.isArray(res.results) ? res.results : [];
-    } catch {
-        return [];
+    const path = `/api/public/${encodeURIComponent(type)}/semantic?${params}`;
+    const startedAt = Date.now();
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const res = await get<SemanticResponse>(config, path, { type });
+            return Array.isArray(res.results) ? res.results : [];
+        } catch (e) {
+            // One more try, and only for a 429 that asks for a short wait. The time already spent counts,
+            // so one call takes at most about twice the request timeout.
+            if (attempt === 0 && e instanceof CmsError && e.status === 429) {
+                const wait = retryWaitMs(e.retryAfter);
+                if (wait !== null && Date.now() - startedAt + wait < config.cmsTimeoutMs) {
+                    await pause(wait);
+                    continue;
+                }
+            }
+            dropped(type, e);
+            return [];
+        }
     }
+}
+
+/*
+ * How `semantic` treats a CMS that is busy.
+ *
+ * A static build or a revalidation burst renders many posts at once. A CMS that limits searches in
+ * flight answers the extra ones 429 with `Retry-After: 1`, so a 429 asking for 2 seconds or less is
+ * tried once more after that wait. The CMS's ordinary per address limit also answers 429, with
+ * `Retry-After: 60`, the whole window. Asking again after 2 seconds only earns a second refusal, so a
+ * longer wait is given up on at once, as is a 503 (a search past the database time limit, with a long
+ * `Retry-After`): half a minute inside a render is worse than a page without the band.
+ */
+/** Used when a 429 carries no `Retry-After`, or one that is not a number of seconds. */
+const SEMANTIC_RETRY_DEFAULT_MS = 1000;
+/** The longest `Retry-After`, in seconds, that is waited out. A longer one is not retried. */
+const SEMANTIC_RETRY_MAX_SECONDS = 2;
+
+/** How long to wait before the one retry, or null for a header that asks for more than that is worth. */
+function retryWaitMs(header: string | undefined): number | null {
+    const raw = header?.trim() ?? "";
+    if (!/^\d+$/.test(raw)) return SEMANTIC_RETRY_DEFAULT_MS;
+    const seconds = Number(raw);
+    return seconds > SEMANTIC_RETRY_MAX_SECONDS ? null : seconds * 1000;
+}
+
+function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * One line when a band is left empty for a reason other than "there is nothing to show". A 404 is the
+ * module or the type not being there, which is normal, and Next's own control flow errors are not
+ * failures. The query is never written, and neither is an error's message, since a `CmsError` message
+ * carries the request path and with it the query.
+ */
+function dropped(type: string, e: unknown): void {
+    if (e instanceof CmsError && e.status === 404) return;
+    if (e && typeof e === "object" && "digest" in e) return;
+    const why = e instanceof CmsError ? `answered ${e.status}` : "got no usable answer";
+    console.warn(`cms: semantic search for type "${type}" ${why}, leaving the related band empty`);
 }
 
 /*

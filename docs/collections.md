@@ -521,6 +521,19 @@ deliverable answers 404, a module installed but not enabled answers an empty lis
 unreachable CMS throws. All four end the same way: an empty array, no band, no heading, no empty
 state. The reader of a site without the module never learns the feature exists.
 
+A CMS that is busy answers a search with 429 and `Retry-After`. When the wait is 2 seconds or less,
+Press waits that long and asks once more, as long as the wait fits in the request timeout
+(`cmsTimeoutMs`) with the time the first try took. A missing, empty or unreadable `Retry-After` counts
+as 1 second. A longer wait, a 503, a second refusal and any other error leave the band empty and write
+one warning with the type and, when the CMS answered, the status, never the query. A 404 writes
+nothing. A page drawn without its band keeps that until it is next rendered.
+
+A deployment that serves several sites (`sites`) keeps the last good answer of every read. There, a
+429 or 503 on a search that has a kept answer is answered with it, as for any other read: the band
+shows those posts, nothing is asked again, and the line written is the kept answer's own, which names
+the request path and so the search text. The retry and the warning above apply when there is no kept
+answer.
+
 The post being read is its own closest match, so the fetch asks for more than it renders and drops
 itself. A hit with no slug is dropped too, because there is nothing to link it to.
 
