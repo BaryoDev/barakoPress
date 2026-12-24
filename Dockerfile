@@ -3,7 +3,7 @@
 # Next's standalone output traces the files actually imported and copies them, so the final image
 # is the server plus the modules it reaches, rather than every dependency in package.json.
 
-FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 # npm ci needs a lockfile; fall back so a fresh clone without one still builds.
@@ -20,7 +20,7 @@ FROM scratch AS plugins
 # The engine's source with its dependencies installed and nothing built. It is published as
 # ghcr.io/baryodev/barako-press-source:<version> so a site can build a derived image with a plugin or
 # an overlay from `FROM` that tag, with no checkout of this repository. See examples/derived-image.
-FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS source
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS source
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --ignore-scripts 2>/dev/null || npm install --ignore-scripts
@@ -75,11 +75,15 @@ ENV BASE_PATH=$BASE_PATH
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS run
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS run
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 ARG BASE_PATH=
 ENV BASE_PATH=$BASE_PATH
+
+# The node image still carries busybox 1.38.0-r9, and Alpine fixed CVE-2026-124747 in r12. Naming the
+# lowest version makes the build fail rather than keep the old one. Drop this once the base has it.
+RUN apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
 
 # Runs as a non-root user. The image needs no write access to its own files at runtime; the cache
 # Next writes lives under .next/cache, which is created and owned below.
